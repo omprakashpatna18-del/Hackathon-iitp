@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voiceos.app.data.TaskPlanDto
+import com.voiceos.app.str
 import kotlinx.coroutines.delay
 
 private val AgSurface = Color(0xFF141416)
@@ -220,6 +221,166 @@ private fun PulsingDotGrid(
             val wrappedDist = minOf(dist, 4f - dist)
             val alpha = (1f - (wrappedDist * 0.48f)).coerceIn(0.28f, 1f)
             drawCircle(color = color.copy(alpha = alpha), radius = radius, center = offset)
+        }
+    }
+}
+
+/**
+ * Antigravity-style Tasks & Multitasking Dashboard showing active plan,
+ * live Stop/Interrupt button, paused count, and last 10 task history entries.
+ */
+@Composable
+fun TasksDashboardCard(
+    vm: com.voiceos.app.MainViewModel,
+    activePlan: TaskPlanDto?
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Tasks & Multitasking",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (vm.pausedCount > 0) "${vm.pausedCount} paused task(s) waiting to resume"
+                    else "Last 10 tasks · tap Stop anytime to interrupt",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AgFooterInk
+                )
+            }
+            if (vm.orb == com.voiceos.app.Orb.THINKING) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0x33EF4444),
+                    border = BorderStroke(1.dp, Color(0x66EF4444)),
+                    modifier = Modifier.clickable { vm.stopTask() }
+                ) {
+                    Text(
+                        text = "Stop",
+                        color = Color(0xFFFCA5A5),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            } else if (vm.tasks.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0x14FFFFFF),
+                    modifier = Modifier.clickable { vm.clearTasks() }
+                ) {
+                    Text(
+                        text = "Clear",
+                        color = AgFooterInk,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+
+        if (activePlan != null) {
+            AntigravityPlannerCard(
+                plan = activePlan,
+                onDismiss = { com.voiceos.app.data.AppState.update { it.copy(activePlan = null) } }
+            )
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = AgSurface,
+            border = BorderStroke(1.dp, AgBorder)
+        ) {
+            if (vm.tasks.isEmpty()) {
+                Text(
+                    text = "No tasks run yet. Ask Voice OS anything or give a command.",
+                    color = AgFooterInk,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(16.dp)
+                )
+            } else {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    vm.tasks.forEach { t ->
+                        val status = t.str("status")
+                        val utt = t.str("utterance")
+                        val summary = t.str("summary")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            when (status) {
+                                "completed" -> Icon(
+                                    Icons.Rounded.CheckCircleOutline,
+                                    contentDescription = "Completed",
+                                    tint = AgDoneInk,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                "running" -> PulsingDotGrid(
+                                    modifier = Modifier.size(17.dp),
+                                    color = AgActiveInk
+                                )
+                                "paused" -> Icon(
+                                    Icons.Rounded.PauseCircleOutline,
+                                    contentDescription = "Paused",
+                                    tint = AgWarnAmber,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                "failed", "cancelled" -> Icon(
+                                    Icons.Rounded.ErrorOutline,
+                                    contentDescription = status,
+                                    tint = AgFailRose,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                else -> Icon(
+                                    Icons.Rounded.RadioButtonUnchecked,
+                                    contentDescription = status,
+                                    tint = AgPendingRing,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = utt.ifBlank { "Task" },
+                                    color = if (status == "completed") AgDoneInk else AgActiveInk,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (status == "running") FontWeight.Medium else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (summary.isNotBlank()) {
+                                    Text(
+                                        text = summary,
+                                        color = AgFooterInk,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = status,
+                                color = when (status) {
+                                    "running" -> AgActiveInk
+                                    "paused" -> AgWarnAmber
+                                    "failed", "cancelled" -> AgFailRose
+                                    else -> AgDoneInk
+                                },
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

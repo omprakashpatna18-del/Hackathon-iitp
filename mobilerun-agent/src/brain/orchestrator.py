@@ -260,7 +260,32 @@ class VoiceOSOrchestrator:
             apps_context,
             conversation_history=conversation_history,
         )
-        logger.info("Compiled skill=%s lang=%s subtasks=%d", plan.skill_used, plan.user_language, len(plan.subtasks))
+        logger.info(
+            "Compiled mode=%s skill=%s lang=%s subtasks=%d",
+            plan.mode,
+            plan.skill_used,
+            plan.user_language,
+            len(plan.subtasks),
+        )
+
+        # Fast path: general Q&A, drafting emails/docs, summarizing, or asking a clarifying question
+        if plan.mode in ("chat", "clarify") or not plan.subtasks:
+            direct = PIIGuard.redact((plan.direct_reply or "").strip() or "Could you tell me a bit more?")
+            if self.context_store is not None:
+                self.context_store.save_chat_turn("assistant", direct)
+                self.context_store.record_audit(
+                    category=plan.mode,
+                    summary=safe_utterance,
+                    risk_level="low",
+                    outcome=direct,
+                )
+            await self._emit_status("Done" if plan.mode == "chat" else "Confirming", direct[:80])
+            return OrchestratorReply(
+                spoken_text=direct,
+                awaiting_confirmation=False,
+                skill_used=plan.skill_used or "general_chat",
+            )
+
         await self._emit_status("Planning", f"Skill: {plan.skill_used}")
         reply = await self._execute_subtasks(
             plan.subtasks,

@@ -120,12 +120,22 @@ private fun Composer(vm: MainViewModel, thinking: Boolean, speak: () -> Unit) {
     Glass(Modifier.fillMaxWidth().padding(bottom = 4.dp), 30.dp, solid = true) {
         Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
             TextField(typed, { typed = it }, Modifier.weight(1f), singleLine = true,
-                placeholder = { Text(if (vm.orb == Orb.LISTENING) "Listening…" else "Message Voice OS") },
+                placeholder = { Text(if (vm.orb == Orb.LISTENING) "Listening…" else if (thinking) "Interrupt or ask new task…" else "Message Voice OS") },
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
+            if (thinking && typed.isBlank()) {
+                FilledIconButton(
+                    onClick = { vm.stopTask() },
+                    modifier = Modifier.size(44.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFFEF4444))
+                ) {
+                    Icon(Icons.Rounded.Stop, "Stop task", tint = Color.White)
+                }
+                Spacer(Modifier.width(6.dp))
+            }
             FilledIconButton({ if (typed.isBlank()) speak() else { vm.send(typed); typed = "" } },
-                Modifier.size(48.dp), enabled = !thinking) {
+                Modifier.size(48.dp)) {
                 val icon = if (typed.isNotBlank()) Icons.AutoMirrored.Rounded.Send
                     else if (vm.orb == Orb.LISTENING) Icons.Rounded.GraphicEq else Icons.Rounded.Mic
                 Crossfade(icon, animationSpec = tween(140), label = "send") {
