@@ -453,10 +453,10 @@ private fun AirPodsPopupCard(
 }
 
 private fun orbGradient(state: OrbState): List<Color> = when (state) {
-    OrbState.LISTENING -> listOf(Color(0xFF38BDF8), Color(0xFF6366F1), Color(0xFF1E1B4B))
-    OrbState.THINKING -> listOf(Color(0xFFA855F7), Color(0xFF3B82F6), Color(0xFF0F172A))
-    OrbState.SPEAKING -> listOf(Color(0xFF2DD4BF), Color(0xFF0EA5E9), Color(0xFF0F172A))
-    OrbState.CONFIRM_REQUIRED -> listOf(Color(0xFFF59E0B), Color(0xFFEF4444), Color(0xFF450A0A))
-    OrbState.ERROR -> listOf(Color(0xFFEF4444), Color(0xFF991B1B), Color(0xFF1F0A0A))
-    OrbState.IDLE -> listOf(Color(0xFF60A5FA), Color(0xFF818CF8), Color(0xFF1E293B))
+    OrbState.LISTENING -> listOf(Color(0xFF7C5CFF), Color(0xFF22D3EE), Color(0xFF17172B))
+    OrbState.THINKING -> listOf(Color(0xFFFF6FB5), Color(0xFF7C5CFF), Color(0xFF0B0B1A))
+    OrbState.SPEAKING -> listOf(Color(0xFF22D3EE), Color(0xFF34D399), Color(0xFF0B0B1A))
+    OrbState.CONFIRM_REQUIRED -> listOf(Color(0xFFF59E0B), Color(0xFFFB7185), Color(0xFF450A0A))
+    OrbState.ERROR -> listOf(Color(0xFFFB7185), Color(0xFF991B1B), Color(0xFF1F0A0A))
+    OrbState.IDLE -> listOf(Color(0xFF7C5CFF), Color(0xFF22A7EE), Color(0xFF17172B))
 }

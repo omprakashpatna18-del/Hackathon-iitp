@@ -5,10 +5,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+data class ChatMsg(val text: String, val mine: Boolean)
+
 data class VoiceUiSnapshot(
     val orbState: OrbState = OrbState.IDLE,
-    val lastSpokenText: String = "Tap the orb or speak anytime to control your phone.",
+    val lastSpokenText: String = "How can I help?",
     val lastUserText: String = "",
+    val messages: List<ChatMsg> = emptyList(),
+    val darkTheme: Boolean = true,
     val backendConnected: Boolean = false,
     val remoteWsConnected: Boolean = false,
     val executionMode: String = "offline",
@@ -31,6 +35,22 @@ object AppState {
 
     fun update(transform: (VoiceUiSnapshot) -> VoiceUiSnapshot) {
         _snapshot.update(transform)
+    }
+
+    fun addMessage(text: String, mine: Boolean) {
+        if (text.isBlank()) return
+        _snapshot.update { cur ->
+            val updated = (cur.messages + ChatMsg(text, mine)).takeLast(40)
+            cur.copy(
+                messages = updated,
+                lastUserText = if (mine) text else cur.lastUserText,
+                lastSpokenText = if (!mine) text else cur.lastSpokenText
+            )
+        }
+    }
+
+    fun toggleTheme() {
+        _snapshot.update { it.copy(darkTheme = !it.darkTheme) }
     }
 
     fun addOrUpdateInsight(insight: InsightDto) {
