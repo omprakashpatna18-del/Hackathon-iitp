@@ -57,6 +57,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.voiceos.app.ui.EventStreamState
 import com.voiceos.app.ui.VoiceInteractionState
 import com.voiceos.app.ui.VoiceOsUiState
@@ -94,6 +97,7 @@ fun HomeScreen(
     onOpenConfirmation: () -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnRecognized by rememberUpdatedState(onSendRecognizedCommand)
     val currentOnVoiceError by rememberUpdatedState(onVoiceError)
     val speechInput = remember(context) {
@@ -103,8 +107,18 @@ fun HomeScreen(
             onError = currentOnVoiceError,
         )
     }
-    DisposableEffect(speechInput) {
-        onDispose { speechInput.destroy() }
+    DisposableEffect(speechInput, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                speechInput.destroy()
+                onVoiceStateChanged(VoiceInteractionState.IDLE)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            speechInput.destroy()
+        }
     }
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),

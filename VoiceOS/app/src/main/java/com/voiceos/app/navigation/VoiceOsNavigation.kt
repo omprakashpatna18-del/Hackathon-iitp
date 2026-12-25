@@ -21,6 +21,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -41,15 +44,14 @@ import com.voiceos.app.ui.theme.VoiceSurfaceRaised
 import com.voiceos.app.voice.AndroidSpeechOutput
 
 private data class Destination(
-    val route: String,
-    val label: String,
+    val tab: VoiceOsTabRoute,
     val icon: androidx.compose.ui.graphics.vector.ImageVector,
 )
 
 private val destinations = listOf(
-    Destination("home", "Home", Icons.Filled.Home),
-    Destination("notifications", "Notifications", Icons.Filled.Notifications),
-    Destination("security", "Security", Icons.Filled.Security),
+    Destination(VoiceOsRoutes.bottomTabs[0], Icons.Filled.Home),
+    Destination(VoiceOsRoutes.bottomTabs[1], Icons.Filled.Notifications),
+    Destination(VoiceOsRoutes.bottomTabs[2], Icons.Filled.Security),
 )
 
 @Composable
@@ -65,6 +67,7 @@ fun VoiceOsNavigation(
     var showConfirmation by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnSpeaking by rememberUpdatedState {
         viewModel.setVoiceState(VoiceInteractionState.SPEAKING)
     }
@@ -80,8 +83,19 @@ fun VoiceOsNavigation(
             onError = viewModel::onVoiceError,
         )
     }
-    DisposableEffect(speechOutput) {
-        onDispose { speechOutput.destroy() }
+    DisposableEffect(speechOutput, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                speechOutput.stop()
+                viewModel.setVoiceState(VoiceInteractionState.IDLE)
+                viewModel.clearTransientInput()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            speechOutput.destroy()
+        }
     }
     LaunchedEffect(uiState.replySequence) {
         if (uiState.replySequence > 0) {
@@ -109,11 +123,11 @@ fun VoiceOsNavigation(
                     destinations.forEach { destination ->
                         val selected = currentDestination
                             ?.hierarchy
-                            ?.any { it.route == destination.route } == true
+                            ?.any { it.route == destination.tab.route } == true
                         NavigationBarItem(
                             selected = selected,
                             onClick = {
-                                navController.navigate(destination.route) {
+                                navController.navigate(destination.tab.route) {
                                     popUpTo(navController.graph.findStartDestination().id) {
                                         saveState = true
                                     }
@@ -124,10 +138,10 @@ fun VoiceOsNavigation(
                             icon = {
                                 Icon(
                                     imageVector = destination.icon,
-                                    contentDescription = destination.label,
+                                    contentDescription = destination.tab.label,
                                 )
                             },
-                            label = { Text(destination.label) },
+                            label = { Text(destination.tab.label) },
                             colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
                                 selectedIconColor = androidx.compose.material3.MaterialTheme.colorScheme.primary,
                                 selectedTextColor = androidx.compose.material3.MaterialTheme.colorScheme.primary,
@@ -140,10 +154,10 @@ fun VoiceOsNavigation(
         ) { contentPadding ->
             NavHost(
                 navController = navController,
-                startDestination = "home",
+                startDestination = VoiceOsRoutes.HOME,
                 modifier = Modifier.padding(contentPadding),
             ) {
-                composable("home") {
+                composable(VoiceOsRoutes.HOME) {
                     HomeScreen(
                         state = uiState,
                         onDraftChange = viewModel::updateDraftCommand,
@@ -156,13 +170,13 @@ fun VoiceOsNavigation(
                         onOpenConfirmation = { showConfirmation = true },
                     )
                 }
-                composable("notifications") {
+                composable(VoiceOsRoutes.NOTIFICATIONS) {
                     NotificationsScreen(
                         state = uiState,
                         onReconnect = viewModel::connectNotifications,
                         onReplyByVoice = { appName ->
                             viewModel.requestVoiceReply(appName)
-                            navController.navigate("home") {
+                            navController.navigate(VoiceOsRoutes.HOME) {
                                 popUpTo(navController.graph.findStartDestination().id) {
                                     saveState = true
                                 }
@@ -171,11 +185,13 @@ fun VoiceOsNavigation(
                         },
                     )
                 }
-                composable("security") {
+                composable(VoiceOsRoutes.SECURITY) {
                     SecurityScreen(
                         state = uiState,
                         vaultState = vaultState,
                         vaultViewModel = credentialVaultViewModel,
+                        onSaveApiToken = viewModel::saveApiToken,
+                        onClearApiToken = viewModel::clearApiToken,
                         onReconnectNotifications = viewModel::connectNotifications,
                     )
                 }
@@ -185,7 +201,9 @@ fun VoiceOsNavigation(
         if (showConfirmation && uiState.pendingConfirmation) {
             ConfirmationBottomSheet(
                 state = uiState,
-                onConfirm = viewModel::confirmAction,
+                onConfirm = { paymentAcknowledged ->
+                    viewModel.confirmAction(paymentAcknowledged)
+                },
                 onCancel = viewModel::cancelAction,
                 onDismiss = { showConfirmation = false },
             )

@@ -48,6 +48,12 @@ data class VoiceOsUiState(
     val notificationError: String? = null,
     val isRefreshing: Boolean = false,
     val isSubmitting: Boolean = false,
+    val hasApiToken: Boolean = false,
+    val isApiTokenLoading: Boolean = true,
+    val isApiTokenSaving: Boolean = false,
+    val apiTokenSaveCompletedCount: Int = 0,
+    val apiTokenMessage: String? = null,
+    val apiTokenError: String? = null,
     val error: String? = null,
 )
 
@@ -64,8 +70,20 @@ class VoiceOsViewModel(
     private var stableConnectionJob: Job? = null
 
     init {
-        refreshHealth()
-        connectNotifications()
+        viewModelScope.launch {
+            try {
+                val token = repository.loadApiToken()
+                _uiState.update { it.copy(hasApiToken = !token.isNullOrBlank()) }
+            } catch (error: IOException) {
+                _uiState.update {
+                    it.copy(apiTokenError = error.message ?: "Stored backend token could not be loaded.")
+                }
+            } finally {
+                _uiState.update { it.copy(isApiTokenLoading = false) }
+            }
+            refreshHealth()
+            connectNotifications()
+        }
     }
 
     fun refreshHealth() {
@@ -107,9 +125,15 @@ class VoiceOsViewModel(
 
     fun sendCommand(utterance: String) {
         val trimmedUtterance = utterance.trim()
-        if (trimmedUtterance.isNotEmpty()) {
-            _uiState.update { it.copy(draftCommand = "", voiceReplyPrefix = null) }
-            performAction { repository.sendCommand(trimmedUtterance) }
+        when {
+            trimmedUtterance.isEmpty() -> Unit
+            trimmedUtterance.length > MAX_COMMAND_LENGTH -> {
+                _uiState.update { it.copy(error = "Commands must be $MAX_COMMAND_LENGTH characters or fewer.") }
+            }
+            else -> {
+                _uiState.update { it.copy(draftCommand = "", voiceReplyPrefix = null) }
+                performAction { repository.sendCommand(trimmedUtterance) }
+            }
         }
     }
 
@@ -133,11 +157,84 @@ class VoiceOsViewModel(
     }
 
     fun confirmAction() {
+        confirmAction(paymentAcknowledged = false)
+    }
+
+    fun confirmAction(paymentAcknowledged: Boolean) {
+        val current = _uiState.value
+        if (!current.pendingConfirmation) {
+            _uiState.update { it.copy(error = "There is no pending action to confirm.") }
+            return
+        }
+        if (current.reply?.isPayment == true && !paymentAcknowledged) {
+            _uiState.update { it.copy(error = "Review and acknowledge the payment warning before confirming.") }
+            return
+        }
         performAction(repository::confirmAction)
     }
 
     fun cancelAction() {
+        if (!_uiState.value.pendingConfirmation) {
+            _uiState.update { it.copy(error = "There is no pending action to cancel.") }
+            return
+        }
         performAction(repository::cancelAction)
+    }
+
+    fun saveApiToken(token: String) {
+        val cleanToken = token.trim()
+        if (cleanToken.isEmpty() || cleanToken.length > MAX_API_TOKEN_LENGTH) {
+            _uiState.update {
+                it.copy(apiTokenError = "Token must contain 1 to $MAX_API_TOKEN_LENGTH characters.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isApiTokenSaving = true, apiTokenError = null, apiTokenMessage = null) }
+            try {
+                repository.saveApiToken(cleanToken)
+                _uiState.update {
+                    it.copy(
+                        hasApiToken = true,
+                        isApiTokenSaving = false,
+                        apiTokenSaveCompletedCount = it.apiTokenSaveCompletedCount + 1,
+                        apiTokenMessage = "Backend token saved encrypted on this device.",
+                    )
+                }
+                reconnectWithUpdatedToken()
+            } catch (error: IOException) {
+                _uiState.update {
+                    it.copy(
+                        isApiTokenSaving = false,
+                        apiTokenError = error.message ?: "Backend token could not be saved.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearApiToken() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isApiTokenSaving = true, apiTokenError = null, apiTokenMessage = null) }
+            try {
+                repository.clearApiToken()
+                _uiState.update {
+                    it.copy(
+                        hasApiToken = false,
+                        isApiTokenSaving = false,
+                        apiTokenMessage = "Backend token removed from this device.",
+                    )
+                }
+                reconnectWithUpdatedToken()
+            } catch (error: IOException) {
+                _uiState.update {
+                    it.copy(
+                        isApiTokenSaving = false,
+                        apiTokenError = error.message ?: "Backend token could not be removed.",
+                    )
+                }
+            }
+        }
     }
 
     fun connectNotifications() {
@@ -225,6 +322,16 @@ class VoiceOsViewModel(
         _uiState.update { it.copy(error = null) }
     }
 
+    fun clearTransientInput() {
+        _uiState.update {
+            it.copy(
+                draftCommand = "",
+                voiceReplyPrefix = null,
+                lastBackendUtterance = null,
+            )
+        }
+    }
+
     override fun onCleared() {
         notificationGeneration += 1
         notificationConnectionId += 1
@@ -308,6 +415,11 @@ class VoiceOsViewModel(
     private fun isActiveConnection(generation: Int, connectionId: Int): Boolean =
         generation == notificationGeneration && connectionId == notificationConnectionId
 
+    private fun reconnectWithUpdatedToken() {
+        connectNotifications()
+        refreshHealth()
+    }
+
     private fun performAction(action: suspend () -> CommandReply) {
         viewModelScope.launch {
             _uiState.update {
@@ -373,6 +485,8 @@ class VoiceOsViewModel(
     }
 
     private companion object {
+        const val MAX_COMMAND_LENGTH = 2_000
+        const val MAX_API_TOKEN_LENGTH = 4_096
         const val MAX_NOTIFICATIONS = 100
         const val CONNECTION_STABLE_MILLIS = 15_000L
         const val MAX_RECONNECT_ATTEMPT = 5

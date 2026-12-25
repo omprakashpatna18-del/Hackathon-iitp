@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -18,11 +19,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -32,6 +35,7 @@ import com.voiceos.app.ui.VoiceOsUiState
 import com.voiceos.app.ui.components.VoiceCard
 import com.voiceos.app.ui.theme.VoiceDanger
 import com.voiceos.app.ui.theme.VoiceMuted
+import com.voiceos.app.ui.theme.VoiceText
 import com.voiceos.app.ui.theme.VoiceWarning
 import kotlinx.coroutines.delay
 
@@ -41,7 +45,7 @@ private const val CONFIRMATION_TTL_SECONDS = 60
 @Composable
 fun ConfirmationBottomSheet(
     state: VoiceOsUiState,
-    onConfirm: () -> Unit,
+    onConfirm: (paymentAcknowledged: Boolean) -> Unit,
     onCancel: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -49,6 +53,7 @@ fun ConfirmationBottomSheet(
     var remainingSeconds by remember(pendingSince) {
         mutableIntStateOf(CONFIRMATION_TTL_SECONDS)
     }
+    var paymentAcknowledged by remember(pendingSince) { mutableStateOf(false) }
 
     LaunchedEffect(pendingSince) {
         while (remainingSeconds > 0) {
@@ -96,22 +101,37 @@ fun ConfirmationBottomSheet(
 
             if (state.reply?.isPayment == true) {
                 VoiceCard {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.Top,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Warning,
-                            contentDescription = null,
-                            tint = VoiceWarning,
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Payment safety check", color = VoiceWarning)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Warning,
+                                contentDescription = null,
+                                tint = VoiceWarning,
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Payment safety check", color = VoiceWarning)
+                                Text(
+                                    "Never share your UPI PIN or OTP. Complete any bank or biometric step yourself.",
+                                    color = VoiceMuted,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = paymentAcknowledged,
+                                onCheckedChange = { paymentAcknowledged = it },
+                            )
                             Text(
-                                "Never share your UPI PIN or OTP. Complete any bank or biometric step yourself.",
-                                color = VoiceMuted,
-                                style = MaterialTheme.typography.bodySmall,
+                                "I reviewed this payment action.",
+                                color = VoiceText,
+                                style = MaterialTheme.typography.bodyMedium,
                             )
                         }
                     }
@@ -148,8 +168,10 @@ fun ConfirmationBottomSheet(
             }
 
             Button(
-                onClick = onConfirm,
-                enabled = state.pendingConfirmation && !state.isSubmitting,
+                onClick = { onConfirm(paymentAcknowledged) },
+                enabled = state.pendingConfirmation &&
+                    !state.isSubmitting &&
+                    (state.reply?.isPayment != true || paymentAcknowledged),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 if (state.isSubmitting) {

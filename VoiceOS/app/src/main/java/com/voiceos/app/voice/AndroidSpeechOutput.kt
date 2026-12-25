@@ -37,8 +37,15 @@ class AndroidSpeechOutput(
     }
 
     fun destroy() {
-        textToSpeech.stop()
+        stop()
         textToSpeech.shutdown()
+    }
+
+    fun stop() {
+        queuedSpeech = null
+        textToSpeech.stop()
+        activeUtteranceId = null
+        onFinished()
     }
 
     override fun onInit(status: Int) {

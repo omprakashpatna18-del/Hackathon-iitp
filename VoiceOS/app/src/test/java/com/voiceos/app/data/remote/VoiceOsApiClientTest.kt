@@ -9,6 +9,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -66,15 +67,38 @@ class VoiceOsApiClientTest {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(401))
             server.enqueue(MockResponse().setBody("not-json"))
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
             val client = VoiceOsApiClient(server.url("/").toString())
 
             val httpError = runCatching { client.sendCommand("hello") }.exceptionOrNull()
             val jsonError = runCatching { client.sendCommand("hello") }.exceptionOrNull()
+            val networkError = runCatching { client.sendCommand("hello") }.exceptionOrNull()
 
             assertTrue(httpError is IOException)
             assertTrue(httpError?.message.orEmpty().contains("HTTP 401"))
             assertTrue(jsonError is IOException)
             assertTrue(jsonError?.message.orEmpty().contains("invalid response"))
+            assertTrue(networkError is IOException)
+        }
+    }
+
+    @Test
+    fun updatedTokenIsUsedWithoutRebuildingTheClient() = runBlocking {
+        MockWebServer().use { server ->
+            repeat(2) {
+                server.enqueue(
+                    MockResponse().setBody(
+                        """{"spoken_text":"Done","awaiting_confirmation":false,"is_payment":false}""",
+                    ),
+                )
+            }
+            val client = VoiceOsApiClient(server.url("/").toString())
+            client.sendCommand("first")
+            client.setApiToken("rotated-token")
+            client.sendCommand("second")
+
+            assertEquals(null, server.takeRequest().getHeader("Authorization"))
+            assertEquals("Bearer rotated-token", server.takeRequest().getHeader("Authorization"))
         }
     }
 
@@ -97,7 +121,7 @@ class VoiceOsApiClientTest {
                                 """{"type":"confirmation_required","data":{"spoken_text":"Review this","awaiting_confirmation":true,"is_payment":true}}""",
                             )
                             webSocket.send(
-                                """{"type":"notification","data":{"brief":"Redacted message","app":"com.example.chat"}}""",
+                                """{"type":"notification","data":{"brief":"Email alice@example.com, OTP: 123456, call +91 9876543210","app":"com.example.chat"}}""",
                             )
                         }
                     },
@@ -118,17 +142,20 @@ class VoiceOsApiClientTest {
             assertTrue(receivedEvents.await(3, TimeUnit.SECONDS))
             val request = server.takeRequest()
             assertEquals("/ws/events", request.requestUrl?.encodedPath)
-            assertEquals("socket-token", request.requestUrl?.queryParameter("token"))
-            assertEquals(null, request.getHeader("Authorization"))
+            assertEquals(null, request.requestUrl?.queryParameter("token"))
+            assertEquals("Bearer socket-token", request.getHeader("Authorization"))
             synchronized(eventLock) {
                 assertEquals(4, events.size)
                 assertEquals(AgentServerEvent.Utterance("Hello"), events[0])
                 assertEquals(false, (events[1] as AgentServerEvent.Reply).reply.awaitingConfirmation)
                 assertTrue((events[2] as AgentServerEvent.Reply).confirmationRequired)
                 val notification = (events[3] as AgentServerEvent.Notification).notification
-                assertEquals("Redacted message", notification.redactedSummary)
+                assertTrue(notification.redactedSummary.contains("[email redacted]"))
+                assertTrue(notification.redactedSummary.contains("[phone redacted]"))
+                assertTrue(notification.redactedSummary.contains("OTP [redacted]"))
                 assertEquals("com.example.chat", notification.appPackage)
                 assertFalse(notification.redactedSummary.contains("secret-token"))
+                assertFalse(notification.redactedSummary.contains("123456"))
             }
             socket.close(1000, "test complete")
         }

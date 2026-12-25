@@ -39,7 +39,7 @@ class AndroidSpeechInput(
     private fun startRecognizer(onlyOnDevice: Boolean) {
         usingOnDeviceRecognizer = onlyOnDevice
         val speechRecognizer = try {
-            if (onlyOnDevice) {
+            if (onlyOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
             } else {
                 SpeechRecognizer.createSpeechRecognizer(appContext)
@@ -78,6 +78,8 @@ class AndroidSpeechInput(
             } else {
                 onError("Speech input could not be started.")
             }
+        } catch (_: SecurityException) {
+            onError("Microphone permission is unavailable.")
         }
     }
 
@@ -110,7 +112,8 @@ class AndroidSpeechInput(
             usingOnDeviceRecognizer &&
             !fallbackAttempted &&
             (error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
-                error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)
+                error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
         ) {
             fallbackToSystemRecognizer()
         } else {

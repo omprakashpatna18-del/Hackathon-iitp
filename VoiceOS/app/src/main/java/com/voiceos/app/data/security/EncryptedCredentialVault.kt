@@ -42,11 +42,7 @@ class EncryptedCredentialVault(context: Context) : CredentialVaultRepository {
     }
 
     override suspend fun saveCredential(label: String, secret: String): Unit = onIo {
-        val cleanLabel = label.trim()
-        if (cleanLabel.isEmpty() || secret.isEmpty()) {
-            throw IOException("Enter both a credential label and a secret.")
-        }
-
+        val cleanLabel = validateCredential(label, secret)
         val id = UUID.randomUUID().toString()
         val encryptedSecret = encrypt(id, secret)
         val ids = preferences.getStringSet(KEY_IDS, emptySet()).orEmpty().toMutableSet()
@@ -57,6 +53,17 @@ class EncryptedCredentialVault(context: Context) : CredentialVaultRepository {
             .putString(secretKey(id), encryptedSecret)
             .commit()
         if (!saved) throw IOException("Secure storage could not save the credential.")
+    }
+
+    override suspend fun updateCredential(id: String, label: String, secret: String): Unit = onIo {
+        val cleanLabel = validateCredential(label, secret)
+        val ids = preferences.getStringSet(KEY_IDS, emptySet()).orEmpty()
+        if (id !in ids) throw IOException("Credential not found.")
+        val saved = preferences.edit()
+            .putString(labelKey(id), cleanLabel)
+            .putString(secretKey(id), encrypt(id, secret))
+            .commit()
+        if (!saved) throw IOException("Secure storage could not update the credential.")
     }
 
     override suspend fun readSecret(id: String): String = onIo {
@@ -147,6 +154,17 @@ class EncryptedCredentialVault(context: Context) : CredentialVaultRepository {
 
     private fun secretKey(id: String) = "credential.$id.secret"
 
+    private fun validateCredential(label: String, secret: String): String {
+        val cleanLabel = label.trim()
+        if (cleanLabel.isEmpty() || cleanLabel.length > MAX_LABEL_LENGTH) {
+            throw IOException("Credential labels must contain 1 to $MAX_LABEL_LENGTH characters.")
+        }
+        if (secret.isEmpty() || secret.length > MAX_SECRET_LENGTH) {
+            throw IOException("Credential values must contain 1 to $MAX_SECRET_LENGTH characters.")
+        }
+        return cleanLabel
+    }
+
     private companion object {
         const val PREFERENCES_NAME = "voice_os_credential_vault"
         const val KEY_IDS = "credential_ids"
@@ -155,5 +173,7 @@ class EncryptedCredentialVault(context: Context) : CredentialVaultRepository {
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val GCM_IV_LENGTH_BYTES = 12
         const val GCM_TAG_LENGTH_BITS = 128
+        const val MAX_LABEL_LENGTH = 80
+        const val MAX_SECRET_LENGTH = 4_096
     }
 }

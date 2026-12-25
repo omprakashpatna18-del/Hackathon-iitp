@@ -1,16 +1,20 @@
 package com.voiceos.app.data.remote
 
-import com.voiceos.app.domain.model.BackendHealth
+import com.voiceos.app.BuildConfig
 import com.voiceos.app.domain.model.AgentEvent
 import com.voiceos.app.domain.model.AgentServerEvent
+import com.voiceos.app.domain.model.BackendHealth
 import com.voiceos.app.domain.model.BackendNotification
 import com.voiceos.app.domain.model.CommandReply
 import com.voiceos.app.domain.model.CommandRequest
+import com.voiceos.app.data.security.PiiSafeDisplay
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.encodeToString
@@ -18,16 +22,19 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
 class VoiceOsApiClient(
     baseUrl: String,
-    private val apiToken: String = "",
+    apiToken: String = "",
 ) {
     private val normalizedBaseUrl = baseUrl.trimEnd('/')
     private val baseHttpUrl = normalizedBaseUrl.toHttpUrlOrNull()
@@ -43,13 +50,20 @@ class VoiceOsApiClient(
         .build()
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val apiToken = AtomicReference(apiToken)
 
     init {
         require(baseHttpUrl.scheme == "http" || baseHttpUrl.scheme == "https") {
             "Backend URL must use HTTP or HTTPS."
         }
+        require(BuildConfig.DEBUG || baseHttpUrl.isHttps) {
+            "Release backend URLs must use HTTPS."
+        }
         require(baseHttpUrl.encodedQuery == null && baseHttpUrl.encodedFragment == null) {
             "Backend URL must not contain a query or fragment."
+        }
+        require(baseHttpUrl.username.isEmpty() && baseHttpUrl.password.isEmpty()) {
+            "Backend URL must not contain credentials."
         }
     }
 
@@ -59,7 +73,11 @@ class VoiceOsApiClient(
     }
 
     suspend fun sendCommand(utterance: String): CommandReply {
-        val body = json.encodeToString(CommandRequest(utterance)).toRequestBody(jsonMediaType)
+        val cleanUtterance = utterance.trim()
+        if (cleanUtterance.isEmpty() || cleanUtterance.length > MAX_COMMAND_LENGTH) {
+            throw IOException("The command is empty or too long.")
+        }
+        val body = json.encodeToString(CommandRequest(cleanUtterance)).toRequestBody(jsonMediaType)
         val request = request("/command").post(body).build()
         return execute(request) { payload -> json.decodeFromString<CommandReply>(payload) }
     }
@@ -68,6 +86,10 @@ class VoiceOsApiClient(
 
     suspend fun cancelAction(): CommandReply = postEmpty("/cancel")
 
+    fun setApiToken(token: String) {
+        apiToken.set(token)
+    }
+
     fun connectNotifications(
         onConnected: () -> Unit,
         onEvent: (AgentServerEvent) -> Unit,
@@ -75,21 +97,29 @@ class VoiceOsApiClient(
     ): WebSocket {
         val eventUrl = baseHttpUrl.newBuilder()
             .addPathSegments("ws/events")
-            .apply {
-                if (apiToken.isNotBlank()) {
-                    addQueryParameter("token", apiToken)
-                }
-            }
             .build()
+        val token = apiToken.get()
 
         return webSocketClient.newWebSocket(
-            Request.Builder().url(eventUrl).build(),
+            Request.Builder()
+                .url(eventUrl)
+                .apply {
+                    if (token.isNotBlank()) {
+                        header("Authorization", "Bearer $token")
+                    }
+                }
+                .build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
                     onConnected()
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (text.length > MAX_EVENT_LENGTH) {
+                        onError("The backend event exceeded the supported size.")
+                        webSocket.close(1009, "Backend event too large")
+                        return
+                    }
                     val parsedEvent = try {
                         parseEvent(text)
                     } catch (error: SerializationException) {
@@ -129,27 +159,44 @@ class VoiceOsApiClient(
             )
             .header("Accept", "application/json")
             .apply {
-                if (includeToken && apiToken.isNotBlank()) {
-                    header("Authorization", "Bearer $apiToken")
+                val token = apiToken.get()
+                if (includeToken && token.isNotBlank()) {
+                    header("Authorization", "Bearer $token")
                 }
             }
 
     private suspend fun <T> execute(
         request: Request,
         decode: (String) -> T,
-    ): T = withContext(Dispatchers.IO) {
-        httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IOException("Backend request failed with HTTP ${response.code}.")
+    ): T = suspendCancellableCoroutine { continuation ->
+        val call = httpClient.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use {
+                        try {
+                            if (!response.isSuccessful) {
+                                throw IOException("Backend request failed with HTTP ${response.code}.")
+                            }
+                            val payload = response.body?.string()
+                                ?: throw IOException("Backend returned an empty response.")
+                            continuation.resume(decode(payload))
+                        } catch (error: SerializationException) {
+                            continuation.resumeWithException(
+                                IOException("Backend returned an invalid response.", error),
+                            )
+                        } catch (error: IOException) {
+                            continuation.resumeWithException(error)
+                        }
+                    }
+                }
             }
-            val payload = response.body?.string()
-                ?: throw IOException("Backend returned an empty response.")
-            try {
-                decode(payload)
-            } catch (error: SerializationException) {
-                throw IOException("Backend returned an invalid response.", error)
-            }
-        }
+        )
     }
 
     private fun parseEvent(text: String): AgentServerEvent? {
@@ -171,7 +218,7 @@ class VoiceOsApiClient(
                     BackendNotification(
                         id = UUID.randomUUID().toString(),
                         appPackage = event.data.stringValue("app").orEmpty(),
-                        redactedSummary = summary,
+                        redactedSummary = PiiSafeDisplay.notificationSummary(summary),
                         receivedAtMillis = System.currentTimeMillis(),
                     ),
                 )
@@ -184,4 +231,9 @@ class VoiceOsApiClient(
         (this[key] as? JsonPrimitive)
             ?.takeIf { it.isString }
             ?.contentOrNull
+
+    private companion object {
+        const val MAX_COMMAND_LENGTH = 2_000
+        const val MAX_EVENT_LENGTH = 64_000
+    }
 }

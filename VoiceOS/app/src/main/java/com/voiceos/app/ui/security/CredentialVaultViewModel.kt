@@ -9,6 +9,8 @@ import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 data class CredentialVaultUiState(
@@ -18,7 +20,9 @@ data class CredentialVaultUiState(
     val isLoading: Boolean = true,
     val isSaving: Boolean = false,
     val revealingId: String? = null,
+    val updatingId: String? = null,
     val saveCompletedCount: Int = 0,
+    val updateCompletedCount: Int = 0,
     val message: String? = null,
     val error: String? = null,
 )
@@ -29,6 +33,7 @@ class CredentialVaultViewModel(
     private val _uiState = MutableStateFlow(CredentialVaultUiState())
     val uiState = _uiState.asStateFlow()
     private var revealGeneration = 0
+    private var revealTimeoutJob: Job? = null
 
     init {
         refresh()
@@ -86,17 +91,57 @@ class CredentialVaultViewModel(
         }
     }
 
+    fun updateCredential(id: String, label: String, secret: String) {
+        revealGeneration += 1
+        revealTimeoutJob?.cancel()
+        revealTimeoutJob = null
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    updatingId = id,
+                    revealedSecrets = emptyMap(),
+                    revealingId = null,
+                    error = null,
+                    message = null,
+                )
+            }
+            try {
+                repository.updateCredential(id, label, secret)
+                val credentials = repository.listCredentials()
+                _uiState.update {
+                    it.copy(
+                        credentials = credentials,
+                        updatingId = null,
+                        updateCompletedCount = it.updateCompletedCount + 1,
+                        message = "Credential updated in encrypted local storage.",
+                    )
+                }
+            } catch (error: IOException) {
+                _uiState.update {
+                    it.copy(
+                        updatingId = null,
+                        error = error.message ?: "Credential could not be updated.",
+                    )
+                }
+            }
+        }
+    }
+
     fun toggleSecretVisibility(id: String) {
         if (_uiState.value.revealedSecrets.containsKey(id)) {
             revealGeneration += 1
+            revealTimeoutJob?.cancel()
+            revealTimeoutJob = null
             _uiState.update {
-                it.copy(revealedSecrets = it.revealedSecrets - id, error = null)
+                it.copy(revealedSecrets = emptyMap(), revealingId = null, error = null)
             }
             return
         }
 
         revealGeneration += 1
         val requestGeneration = revealGeneration
+        revealTimeoutJob?.cancel()
+        revealTimeoutJob = null
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -117,6 +162,12 @@ class CredentialVaultViewModel(
                         it.copy(revealingId = null)
                     }
                 }
+                if (requestGeneration == revealGeneration) {
+                    revealTimeoutJob = viewModelScope.launch {
+                        delay(SECRET_VISIBLE_TIMEOUT_MILLIS)
+                        if (requestGeneration == revealGeneration) hideRevealedSecrets()
+                    }
+                }
             } catch (error: IOException) {
                 if (requestGeneration == revealGeneration) {
                     _uiState.update {
@@ -133,6 +184,8 @@ class CredentialVaultViewModel(
 
     fun deleteCredential(id: String) {
         revealGeneration += 1
+        revealTimeoutJob?.cancel()
+        revealTimeoutJob = null
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -162,9 +215,14 @@ class CredentialVaultViewModel(
 
     fun hideRevealedSecrets() {
         revealGeneration += 1
+        revealTimeoutJob?.cancel()
+        revealTimeoutJob = null
         _uiState.update { it.copy(revealedSecrets = emptyMap()) }
     }
 
+    private companion object {
+        const val SECRET_VISIBLE_TIMEOUT_MILLIS = 30_000L
+    }
 }
 
 class CredentialVaultViewModelFactory(

@@ -10,6 +10,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocke
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from src.api.websocket_auth import is_websocket_authorized
 from src.brain.orchestrator import VoiceOSOrchestrator
 from src.brain.pii_guard import PIIGuard
 from src.brain.triage import NotificationTriage
@@ -163,7 +164,8 @@ async def cancel_action() -> CommandResponse:
 @app.websocket("/ws/events")
 async def ws_events(ws: WebSocket, token: str | None = None) -> None:
     expected = os.getenv("API_AUTH_TOKEN", "").strip()
-    if expected and token != expected:
+    authorization = ws.headers.get("authorization")
+    if not is_websocket_authorized(expected, authorization, token):
         await ws.close(code=status.WS_1008_POLICY_VIOLATION)
         return
     await broadcaster.connect(ws)
