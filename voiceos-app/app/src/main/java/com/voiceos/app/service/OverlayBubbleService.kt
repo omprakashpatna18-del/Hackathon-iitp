@@ -78,6 +78,11 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import com.voiceos.app.Session
 import com.voiceos.app.data.AppPreferences
 import com.voiceos.app.data.AppState
 import com.voiceos.app.data.OrbState
@@ -152,7 +157,7 @@ class OverlayBubbleService : Service(), LifecycleOwner, SavedStateRegistryOwner 
                                 orbState = if (res.awaiting_confirmation) OrbState.CONFIRM_REQUIRED else OrbState.IDLE
                             )
                         }
-                        voice.speak(res.spoken_text, prefs.language)
+                        if (res.awaiting_confirmation) Session.vm?.showConfirmation(res.spoken_text, res.is_payment)
                     }.onFailure {
                         AppState.update { it.copy(lastSpokenText = "Could not reach backend.", orbState = OrbState.ERROR) }
                     }
@@ -164,7 +169,8 @@ class OverlayBubbleService : Service(), LifecycleOwner, SavedStateRegistryOwner 
             onSpeakingChanged = { speaking ->
                 AppState.update { it.copy(orbState = if (speaking) OrbState.SPEAKING else OrbState.IDLE) }
             },
-            onError = { msg -> AppState.update { it.copy(lastSpokenText = msg, orbState = OrbState.ERROR) } }
+            onError = { msg -> AppState.update { it.copy(lastSpokenText = msg, orbState = OrbState.ERROR) } },
+            enableSpeech = false
         )
 
         createNotificationChannel()
@@ -211,21 +217,6 @@ class OverlayBubbleService : Service(), LifecycleOwner, SavedStateRegistryOwner 
                             awaitingConfirmation = snap.awaitingConfirmation,
                             isPayment = snap.isPaymentConfirmation,
                             onSpeak = { voice.startListening(prefs.language) },
-                            onConfirm = {
-                                scope.launch {
-                                    api.confirmAction().onSuccess { res ->
-                                        AppState.update { it.copy(awaitingConfirmation = false, lastSpokenText = res.spoken_text, orbState = OrbState.IDLE) }
-                                        voice.speak(res.spoken_text, prefs.language)
-                                    }
-                                }
-                            },
-                            onCancel = {
-                                scope.launch {
-                                    api.cancelAction().onSuccess { res ->
-                                        AppState.update { it.copy(awaitingConfirmation = false, lastSpokenText = res.spoken_text, orbState = OrbState.IDLE) }
-                                    }
-                                }
-                            },
                             onCollapse = { expandedState = false }
                         )
                     } else {
@@ -305,18 +296,18 @@ class OverlayBubbleService : Service(), LifecycleOwner, SavedStateRegistryOwner 
 
 @Composable
 private fun FloatingVoiceBubble(state: OrbState, onClick: () -> Unit) {
-    val inf = rememberInfiniteTransition(label = "bubble_pulse")
-    val pulse by inf.animateFloat(
-        initialValue = 1f,
-        targetValue = if (state == OrbState.LISTENING || state == OrbState.SPEAKING) 1.18f else 1.06f,
-        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "scale"
-    )
+    val active = state == OrbState.LISTENING || state == OrbState.SPEAKING
+    val pulse = remember { Animatable(1f) }
+    // Still while idle: an endless animation would redraw over other apps all day.
+    LaunchedEffect(active) {
+        if (active) pulse.animateTo(1.14f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse))
+        else pulse.animateTo(1f, tween(200))
+    }
     val colors = orbGradient(state)
     Box(
         modifier = Modifier
             .size(64.dp)
-            .scale(pulse)
+            .graphicsLayer { scaleX = pulse.value; scaleY = pulse.value }
             .clip(CircleShape)
             .background(Brush.radialGradient(colors))
             .border(1.5.dp, Color.White.copy(alpha = 0.4f), CircleShape)
@@ -335,17 +326,14 @@ private fun AirPodsPopupCard(
     awaitingConfirmation: Boolean,
     isPayment: Boolean,
     onSpeak: () -> Unit,
-    onConfirm: () -> Unit,
-    onCancel: () -> Unit,
     onCollapse: () -> Unit
 ) {
-    val inf = rememberInfiniteTransition(label = "orb_glow")
-    val glow by inf.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "glow"
-    )
+    val glow = remember { Animatable(1f) }
+    val busy = state == OrbState.LISTENING || state == OrbState.SPEAKING || state == OrbState.THINKING
+    LaunchedEffect(busy) {
+        if (busy) glow.animateTo(1.08f, infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse))
+        else glow.animateTo(1f, tween(200))
+    }
 
     Column(
         modifier = Modifier
@@ -393,7 +381,7 @@ private fun AirPodsPopupCard(
         Box(
             modifier = Modifier
                 .size(78.dp)
-                .scale(glow)
+                .graphicsLayer { scaleX = glow.value; scaleY = glow.value }
                 .clip(CircleShape)
                 .background(Brush.radialGradient(orbGradient(state)))
                 .border(2.dp, Color.White.copy(alpha = 0.25f), CircleShape)
@@ -422,25 +410,12 @@ private fun AirPodsPopupCard(
         Spacer(Modifier.height(16.dp))
 
         if (awaitingConfirmation) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(
-                    onClick = onCancel,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Text("Cancel", color = Color(0xFFE2E8F0))
-                }
-                Button(
-                    onClick = onConfirm,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isPayment) Color(0xFFEF4444) else Color(0xFF38BDF8)
-                    )
-                ) {
-                    Text("Confirm", color = Color.White, fontWeight = FontWeight.SemiBold)
-                }
-            }
+            Text(
+                "Open Voice OS chat to confirm this action.",
+                color = Color(0xFFB9B7CF),
+                fontSize = 13.sp,
+                lineHeight = 18.sp
+            )
         } else {
             Button(
                 onClick = onSpeak,

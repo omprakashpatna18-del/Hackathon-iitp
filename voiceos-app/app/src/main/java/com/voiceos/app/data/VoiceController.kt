@@ -18,7 +18,9 @@ class VoiceController(
     private val onTranscript: (String) -> Unit,
     private val onListeningChanged: (Boolean) -> Unit,
     private val onSpeakingChanged: (Boolean) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    private val enableRecognition: Boolean = true,
+    private val enableSpeech: Boolean = true
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
@@ -26,7 +28,7 @@ class VoiceController(
     private var ttsReady = false
 
     init {
-        tts = TextToSpeech(context.applicationContext) { status ->
+        if (enableSpeech) tts = TextToSpeech(context.applicationContext) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
             if (ttsReady) {
                 tts?.language = Locale("en", "IN")
@@ -47,6 +49,7 @@ class VoiceController(
     }
 
     fun startListening(languageName: String = "Hinglish") {
+        if (!enableRecognition) return
         mainHandler.post {
             stopSpeaking()
             if (!SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -104,7 +107,7 @@ class VoiceController(
     }
 
     fun speak(text: String, languageName: String = "Hinglish") {
-        if (!ttsReady || text.isBlank()) return
+        if (!enableSpeech || !ttsReady || text.isBlank()) return
         mainHandler.post {
             val locale = when (languageName.lowercase()) {
                 "hindi" -> Locale("hi", "IN")

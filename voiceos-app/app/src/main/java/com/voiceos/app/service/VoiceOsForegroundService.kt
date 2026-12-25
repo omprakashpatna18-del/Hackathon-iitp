@@ -25,13 +25,13 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.CalendarContract
-import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.voiceos.app.MainActivity
+import com.voiceos.app.Session
 import com.voiceos.app.data.AppPreferences
 import com.voiceos.app.data.AppState
 import com.voiceos.app.data.InsightDto
@@ -114,11 +114,12 @@ class VoiceOsForegroundService : Service() {
             onSpeakingChanged = { speaking ->
                 AppState.update { it.copy(orbState = if (speaking) OrbState.SPEAKING else OrbState.IDLE) }
             },
-            onError = {}
+            onError = {},
+            enableRecognition = false
         )
 
         createNotificationChannel()
-        startForeground(NOTIF_ID, buildNotification("Voice OS active — Zero-ADB bridge running"))
+        startForeground(NOTIF_ID, buildNotification("Voice OS is active"))
 
         connectDeviceWebSocket()
         connectEventsWebSocket()
@@ -203,8 +204,11 @@ class VoiceOsForegroundService : Service() {
     }
 
     private fun sendDeviceHello(ws: WebSocket) {
+        // Only enumerate apps with launcher activities. This is sufficient for app
+        // launching and avoids the broad QUERY_ALL_PACKAGES permission.
         val pkgs = runCatching {
-            packageManager.getInstalledApplications(PackageManager.GET_META_DATA).map { it.packageName }
+            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            packageManager.queryIntentActivities(launcher, 0).map { it.activityInfo.packageName }.distinct()
         }.getOrDefault(emptyList())
 
         val msg = buildJsonObject {
@@ -257,8 +261,8 @@ class VoiceOsForegroundService : Service() {
                             orbState = OrbState.CONFIRM_REQUIRED
                         )
                     }
+                    Session.vm?.showConfirmation(spoken, isPay)
                     voice.speak(spoken, prefs.language)
-                    OverlayBubbleService.showPopup(this)
                 }
                 "proactive_insight" -> {
                     val insight = json.decodeFromString<InsightDto>(data.toString())
@@ -266,7 +270,6 @@ class VoiceOsForegroundService : Service() {
                     if (insight.urgency == "critical" || insight.urgency == "actionable") {
                         AppState.update { it.copy(lastSpokenText = insight.spoken_brief) }
                         voice.speak(insight.spoken_brief, prefs.language)
-                        OverlayBubbleService.showPopup(this)
                     }
                 }
                 "auto_action_executed" -> {
@@ -371,8 +374,8 @@ class VoiceOsForegroundService : Service() {
                         orbState = OrbState.CONFIRM_REQUIRED
                     )
                 }
+                Session.vm?.showConfirmation(msg, true)
                 voice.speak(msg, prefs.language)
-                OverlayBubbleService.showPopup(this)
                 true to null
             }
             else -> false to "Unsupported command: $type"

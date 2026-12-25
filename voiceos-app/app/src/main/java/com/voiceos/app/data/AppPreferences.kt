@@ -12,7 +12,7 @@ class AppPreferences(context: Context) {
             .build()
         EncryptedSharedPreferences.create(
             context,
-            "voiceos_secure_prefs",
+            "vault",
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
@@ -22,16 +22,16 @@ class AppPreferences(context: Context) {
     }
 
     var backendUrl: String
-        get() = prefs.getString("backend_url", "http://127.0.0.1:8000") ?: "http://127.0.0.1:8000"
-        set(value) = prefs.edit().putString("backend_url", value.trim().trimEnd('/')).apply()
+        get() = prefs.getString("url", "http://127.0.0.1:8000") ?: "http://127.0.0.1:8000"
+        set(value) = prefs.edit().putString("url", value.trim().trimEnd('/')).apply()
 
     var authToken: String
-        get() = prefs.getString("auth_token", "") ?: ""
-        set(value) = prefs.edit().putString("auth_token", value.trim()).apply()
+        get() = prefs.getString("token", "") ?: ""
+        set(value) = prefs.edit().putString("token", value.trim()).apply()
 
     var language: String
-        get() = prefs.getString("language", "Hinglish") ?: "Hinglish"
-        set(value) = prefs.edit().putString("language", value).apply()
+        get() = prefs.getString("lang", "en-IN") ?: "en-IN"
+        set(value) = prefs.edit().putString("lang", value).apply()
 
     var quietHours: Boolean
         get() = prefs.getBoolean("quiet_hours", true)
