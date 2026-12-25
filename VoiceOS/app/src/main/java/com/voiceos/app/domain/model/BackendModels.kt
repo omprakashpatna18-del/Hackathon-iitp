@@ -32,6 +32,15 @@ data class AgentEvent(
     val data: JsonObject = JsonObject(emptyMap()),
 )
 
+sealed interface AgentServerEvent {
+    data class Utterance(val text: String) : AgentServerEvent
+    data class Reply(
+        val reply: CommandReply,
+        val confirmationRequired: Boolean,
+    ) : AgentServerEvent
+    data class Notification(val notification: BackendNotification) : AgentServerEvent
+}
+
 data class BackendNotification(
     val id: String,
     val appPackage: String,

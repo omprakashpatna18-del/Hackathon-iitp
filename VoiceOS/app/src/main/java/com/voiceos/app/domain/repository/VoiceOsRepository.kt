@@ -1,7 +1,7 @@
 package com.voiceos.app.domain.repository
 
 import com.voiceos.app.domain.model.BackendHealth
-import com.voiceos.app.domain.model.BackendNotification
+import com.voiceos.app.domain.model.AgentServerEvent
 import com.voiceos.app.domain.model.CommandReply
 
 interface VoiceOsRepository {
@@ -14,6 +14,6 @@ interface VoiceOsRepository {
 
 interface NotificationStreamListener {
     fun onConnected()
-    fun onNotification(notification: BackendNotification)
+    fun onEvent(event: AgentServerEvent)
     fun onError(message: String)
 }

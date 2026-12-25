@@ -21,7 +21,7 @@ class DefaultVoiceOsRepository(
     override fun connectNotifications(listener: NotificationStreamListener): AutoCloseable {
         val socket = apiClient.connectNotifications(
             onConnected = listener::onConnected,
-            onNotification = listener::onNotification,
+            onEvent = listener::onEvent,
             onError = listener::onError,
         )
         return AutoCloseable { socket.close(1000, "ViewModel cleared") }

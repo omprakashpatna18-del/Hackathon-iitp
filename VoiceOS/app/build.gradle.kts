@@ -7,7 +7,7 @@ plugins {
 
 val backendBaseUrl = providers.gradleProperty("voiceOsBackendUrl")
     .orElse(providers.environmentVariable("VOICEOS_BACKEND_URL"))
-    .orElse("http://10.0.2.2:8000")
+    .orElse("http://127.0.0.1:8000")
     .get()
 val debugApiToken = providers.environmentVariable("VOICEOS_API_TOKEN").orElse("").get()
 
@@ -70,4 +70,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
 }

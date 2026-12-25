@@ -76,6 +76,8 @@ fun VoiceOsNavigation(
             context = context,
             onStarted = { currentOnSpeaking() },
             onFinished = { currentOnSpeechFinished() },
+            onLanguageFallback = viewModel::onVoiceNotice,
+            onError = viewModel::onVoiceError,
         )
     }
     DisposableEffect(speechOutput) {
@@ -87,7 +89,7 @@ fun VoiceOsNavigation(
             if (spokenText.isBlank()) {
                 viewModel.setVoiceState(VoiceInteractionState.IDLE)
             } else {
-                speechOutput.speak(spokenText)
+                speechOutput.speak(spokenText, uiState.speechLanguage)
             }
         }
     }
@@ -150,6 +152,7 @@ fun VoiceOsNavigation(
                         onSendRecognizedCommand = viewModel::sendRecognizedCommand,
                         onVoiceStateChanged = viewModel::setVoiceState,
                         onVoiceError = viewModel::onVoiceError,
+                        onLanguageChange = viewModel::setSpeechLanguage,
                         onOpenConfirmation = { showConfirmation = true },
                     )
                 }

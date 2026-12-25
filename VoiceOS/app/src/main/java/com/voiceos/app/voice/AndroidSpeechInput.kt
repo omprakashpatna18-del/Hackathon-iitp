@@ -2,10 +2,12 @@ package com.voiceos.app.voice
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import com.voiceos.app.domain.model.VoiceLanguage
 
 class AndroidSpeechInput(
     context: Context,
@@ -13,36 +15,83 @@ class AndroidSpeechInput(
     private val onError: (String) -> Unit,
 ) : RecognitionListener {
     private val appContext = context.applicationContext
-    private val recognizer = if (SpeechRecognizer.isRecognitionAvailable(appContext)) {
-        SpeechRecognizer.createSpeechRecognizer(appContext).also {
-            it.setRecognitionListener(this)
-        }
-    } else {
-        null
-    }
+    private var recognizer: SpeechRecognizer? = null
+    private var activeLanguage = VoiceLanguage.ENGLISH
+    private var usingOnDeviceRecognizer = false
+    private var fallbackAttempted = false
 
-    fun startListening() {
-        val speechRecognizer = recognizer
-        if (speechRecognizer == null) {
+    fun startListening(language: VoiceLanguage) {
+        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
             onError("Speech recognition is not available on this device.")
             return
         }
+        recognizer?.cancel()
+        recognizer?.destroy()
+        recognizer = null
+        activeLanguage = language
+        fallbackAttempted = false
+
+        val preferOnDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
+        startRecognizer(preferOnDevice)
+    }
+
+    private fun startRecognizer(onlyOnDevice: Boolean) {
+        usingOnDeviceRecognizer = onlyOnDevice
+        val speechRecognizer = try {
+            if (onlyOnDevice) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(appContext)
+            }
+        } catch (_: IllegalStateException) {
+            if (onlyOnDevice && !fallbackAttempted) {
+                fallbackToSystemRecognizer()
+            } else {
+                onError("Speech recognition service could not be started.")
+            }
+            return
+        } catch (_: UnsupportedOperationException) {
+            if (onlyOnDevice && !fallbackAttempted) {
+                fallbackToSystemRecognizer()
+            } else {
+                onError("Speech recognition service could not be started.")
+            }
+            return
+        }
+        recognizer = speechRecognizer
+        speechRecognizer.setRecognitionListener(this)
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
             )
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, activeLanguage.localeTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, activeLanguage.localeTag)
         }
         try {
             speechRecognizer.startListening(intent)
         } catch (_: IllegalStateException) {
-            onError("Speech input could not be started.")
+            if (onlyOnDevice && !fallbackAttempted) {
+                fallbackToSystemRecognizer()
+            } else {
+                onError("Speech input could not be started.")
+            }
         }
     }
 
     fun destroy() {
+        recognizer?.cancel()
         recognizer?.destroy()
+        recognizer = null
+    }
+
+    private fun fallbackToSystemRecognizer() {
+        fallbackAttempted = true
+        recognizer?.destroy()
+        recognizer = null
+        startRecognizer(onlyOnDevice = false)
     }
 
     override fun onResults(results: Bundle?) {
@@ -57,7 +106,16 @@ class AndroidSpeechInput(
     }
 
     override fun onError(error: Int) {
-        onError("Speech recognition failed (code $error).")
+        if (
+            usingOnDeviceRecognizer &&
+            !fallbackAttempted &&
+            (error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
+                error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)
+        ) {
+            fallbackToSystemRecognizer()
+        } else {
+            onError("Speech recognition failed (code $error).")
+        }
     }
 
     override fun onReadyForSpeech(params: Bundle?) = Unit

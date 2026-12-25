@@ -2,6 +2,7 @@ package com.voiceos.app.data.remote
 
 import com.voiceos.app.domain.model.BackendHealth
 import com.voiceos.app.domain.model.AgentEvent
+import com.voiceos.app.domain.model.AgentServerEvent
 import com.voiceos.app.domain.model.BackendNotification
 import com.voiceos.app.domain.model.CommandReply
 import com.voiceos.app.domain.model.CommandRequest
@@ -15,6 +16,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -28,20 +30,31 @@ class VoiceOsApiClient(
     private val apiToken: String = "",
 ) {
     private val normalizedBaseUrl = baseUrl.trimEnd('/')
+    private val baseHttpUrl = normalizedBaseUrl.toHttpUrlOrNull()
+        ?: throw IllegalArgumentException("Backend URL is invalid.")
     private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+    private val webSocketClient = httpClient.newBuilder()
+        .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(30, TimeUnit.SECONDS)
         .build()
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     init {
-        require(normalizedBaseUrl.startsWith("http://") || normalizedBaseUrl.startsWith("https://")) {
+        require(baseHttpUrl.scheme == "http" || baseHttpUrl.scheme == "https") {
             "Backend URL must use HTTP or HTTPS."
+        }
+        require(baseHttpUrl.encodedQuery == null && baseHttpUrl.encodedFragment == null) {
+            "Backend URL must not contain a query or fragment."
         }
     }
 
     suspend fun getHealth(): BackendHealth {
-        val request = request("/health").get().build()
+        val request = request("/health", includeToken = false).get().build()
         return execute(request) { payload -> json.decodeFromString<BackendHealth>(payload) }
     }
 
@@ -57,13 +70,10 @@ class VoiceOsApiClient(
 
     fun connectNotifications(
         onConnected: () -> Unit,
-        onNotification: (BackendNotification) -> Unit,
+        onEvent: (AgentServerEvent) -> Unit,
         onError: (String) -> Unit,
     ): WebSocket {
-        val baseUrl = normalizedBaseUrl.toHttpUrlOrNull()
-            ?: throw IllegalArgumentException("Backend URL is invalid.")
-        val eventUrl = baseUrl.newBuilder()
-            .scheme(if (baseUrl.isHttps) "wss" else "ws")
+        val eventUrl = baseHttpUrl.newBuilder()
             .addPathSegments("ws/events")
             .apply {
                 if (apiToken.isNotBlank()) {
@@ -72,7 +82,7 @@ class VoiceOsApiClient(
             }
             .build()
 
-        return httpClient.newWebSocket(
+        return webSocketClient.newWebSocket(
             Request.Builder().url(eventUrl).build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
@@ -80,28 +90,14 @@ class VoiceOsApiClient(
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    val event = try {
-                        json.decodeFromString<AgentEvent>(text)
+                    val parsedEvent = try {
+                        parseEvent(text)
                     } catch (error: SerializationException) {
                         onError("The backend sent an unreadable event.")
+                        webSocket.close(1003, "Invalid backend event")
                         return
                     }
-                    if (event.type != "notification") return
-
-                    val summary = (event.data["brief"] as? JsonPrimitive)?.contentOrNull
-                    val appPackage = (event.data["app"] as? JsonPrimitive)?.contentOrNull
-                    if (summary.isNullOrBlank()) {
-                        onError("The backend sent a notification without a redacted summary.")
-                        return
-                    }
-                    onNotification(
-                        BackendNotification(
-                            id = UUID.randomUUID().toString(),
-                            appPackage = appPackage.orEmpty(),
-                            redactedSummary = summary,
-                            receivedAtMillis = System.currentTimeMillis(),
-                        ),
-                    )
+                    parsedEvent?.let(onEvent)
                 }
 
                 override fun onFailure(
@@ -109,7 +105,7 @@ class VoiceOsApiClient(
                     t: Throwable,
                     response: okhttp3.Response?,
                 ) {
-                    onError(t.message ?: "Notification stream disconnected.")
+                    onError("Notification stream disconnected.")
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -124,12 +120,16 @@ class VoiceOsApiClient(
         return execute(request) { payload -> json.decodeFromString<CommandReply>(payload) }
     }
 
-    private fun request(path: String): Request.Builder =
+    private fun request(path: String, includeToken: Boolean = true): Request.Builder =
         Request.Builder()
-            .url("$normalizedBaseUrl$path")
+            .url(
+                baseHttpUrl.newBuilder()
+                    .addPathSegments(path.removePrefix("/"))
+                    .build(),
+            )
             .header("Accept", "application/json")
             .apply {
-                if (apiToken.isNotBlank()) {
+                if (includeToken && apiToken.isNotBlank()) {
                     header("Authorization", "Bearer $apiToken")
                 }
             }
@@ -151,4 +151,37 @@ class VoiceOsApiClient(
             }
         }
     }
+
+    private fun parseEvent(text: String): AgentServerEvent? {
+        val event = json.decodeFromString<AgentEvent>(text)
+        return when (event.type) {
+            "utterance" -> AgentServerEvent.Utterance(
+                event.data.stringValue("text")
+                    ?: throw SerializationException("Utterance event has no text."),
+            )
+            "reply", "confirmation_required" -> AgentServerEvent.Reply(
+                reply = json.decodeFromJsonElement<CommandReply>(event.data),
+                confirmationRequired = event.type == "confirmation_required",
+            )
+            "notification" -> {
+                val summary = event.data.stringValue("brief")
+                    ?.takeIf(String::isNotBlank)
+                    ?: throw SerializationException("Notification event has no summary.")
+                AgentServerEvent.Notification(
+                    BackendNotification(
+                        id = UUID.randomUUID().toString(),
+                        appPackage = event.data.stringValue("app").orEmpty(),
+                        redactedSummary = summary,
+                        receivedAtMillis = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            else -> null
+        }
+    }
+
+    private fun kotlinx.serialization.json.JsonObject.stringValue(key: String): String? =
+        (this[key] as? JsonPrimitive)
+            ?.takeIf { it.isString }
+            ?.contentOrNull
 }

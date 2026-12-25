@@ -32,13 +32,19 @@ cd ..\mobilerun-agent
 .\.venv\Scripts\python.exe -m src.main --mode api --port 8000
 ```
 
-The default debug URL is `http://10.0.2.2:8000` for an Android emulator. For a USB
-device, set up ADB reverse and build with the host loopback URL:
+The default debug URL is `http://127.0.0.1:8000`, intended for a USB-connected
+device using ADB reverse:
 
 ```powershell
 adb reverse tcp:8000 tcp:8000
 cd ..\VoiceOS
-.\gradlew.bat :app:assembleDebug -PvoiceOsBackendUrl=http://127.0.0.1:8000
+.\gradlew.bat :app:assembleDebug
+```
+
+For an Android emulator, override it with `http://10.0.2.2:8000`:
+
+```powershell
+.\gradlew.bat :app:assembleDebug -PvoiceOsBackendUrl=http://10.0.2.2:8000
 ```
 
 For a device on the same Wi-Fi network, use the computer's reachable LAN address:
@@ -55,11 +61,21 @@ If the backend has `API_AUTH_TOKEN` configured, provide its matching value throu
 the `VOICEOS_API_TOKEN` environment variable before building the debug APK. The
 token is not stored in source control; debug APKs containing it should be treated
 as sensitive and must not be distributed. Release builds do not embed this token.
+The current backend accepts WebSocket authentication only in the `token` query
+parameter, so the event connection uses that supported mechanism; the app does not
+log the URL or token. HTTP commands use the Bearer authorization header.
+
+The backend does not return a confirmation-expiry timestamp. The 60-second sheet
+timer is informational only and never confirms, cancels, or represents an
+authoritative backend deadline. Event-stream failures reconnect automatically with
+capped exponential backoff.
 
 ## Screens and security
 
-- **Home:** live backend/device status, animated voice states, speech recognition,
-  text and quick-command entry, and spoken/displayed backend replies.
+- **Home:** live backend/device status, animated voice states, selectable
+  Hindi/English input, text and quick-command entry, and spoken/displayed backend
+  replies. On-device recognition is preferred where supported, with system
+  recognition as a fallback.
 - **Confirmation:** a 60-second countdown sheet appears for backend-pending actions.
   Only explicit Confirm or Cancel taps call the backend; the countdown never acts.
 - **Notifications:** displays actual redacted `/ws/events` notifications, with a

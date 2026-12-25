@@ -35,6 +35,7 @@ import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +60,7 @@ import androidx.core.content.ContextCompat
 import com.voiceos.app.ui.EventStreamState
 import com.voiceos.app.ui.VoiceInteractionState
 import com.voiceos.app.ui.VoiceOsUiState
+import com.voiceos.app.domain.model.VoiceLanguage
 import com.voiceos.app.ui.components.SectionHeading
 import com.voiceos.app.ui.components.StatusPill
 import com.voiceos.app.ui.components.VoiceCard
@@ -88,6 +90,7 @@ fun HomeScreen(
     onSendRecognizedCommand: (String) -> Unit,
     onVoiceStateChanged: (VoiceInteractionState) -> Unit,
     onVoiceError: (String) -> Unit,
+    onLanguageChange: (VoiceLanguage) -> Unit,
     onOpenConfirmation: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -108,7 +111,7 @@ fun HomeScreen(
     ) { granted ->
         if (granted) {
             onVoiceStateChanged(VoiceInteractionState.LISTENING)
-            speechInput.startListening()
+            speechInput.startListening(state.speechLanguage)
         } else {
             onVoiceError("Microphone permission was not granted.")
         }
@@ -120,7 +123,7 @@ fun HomeScreen(
             ) == PackageManager.PERMISSION_GRANTED
         ) {
             onVoiceStateChanged(VoiceInteractionState.LISTENING)
-            speechInput.startListening()
+            speechInput.startListening(state.speechLanguage)
         } else {
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
@@ -206,6 +209,15 @@ fun HomeScreen(
                                 voiceState = state.voiceState,
                                 onClick = startListening,
                             )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                VoiceLanguage.values().forEach { language ->
+                                    FilterChip(
+                                        selected = state.speechLanguage == language,
+                                        onClick = { onLanguageChange(language) },
+                                        label = { Text(language.label) },
+                                    )
+                                }
+                            }
                             Text(
                                 text = when (state.voiceState) {
                                     VoiceInteractionState.IDLE -> "Tap the orb and say hello"
@@ -349,6 +361,13 @@ private fun ResponseCard(
                 color = if (state.reply == null) VoiceMuted else VoiceText,
                 style = MaterialTheme.typography.bodyLarge,
             )
+            state.lastBackendUtterance?.let { utterance ->
+                Text(
+                    text = "Heard: $utterance",
+                    color = VoiceMuted,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             if (state.reply?.isPayment == true) {
                 StatusPill("Payment action · review carefully", VoiceDanger)
             }
