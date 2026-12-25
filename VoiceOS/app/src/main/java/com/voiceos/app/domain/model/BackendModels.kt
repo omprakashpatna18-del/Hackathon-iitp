@@ -1,0 +1,26 @@
+package com.voiceos.app.domain.model
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class BackendHealth(
+    val status: String = "unknown",
+    val device: String = "default",
+    @SerialName("adb_connected") val adbConnected: Boolean = false,
+    @SerialName("apps_cached") val appsCached: Int = 0,
+    @SerialName("awaiting_confirmation") val awaitingConfirmation: Boolean = false,
+)
+
+@Serializable
+data class CommandReply(
+    @SerialName("spoken_text") val spokenText: String = "",
+    @SerialName("awaiting_confirmation") val awaitingConfirmation: Boolean = false,
+    @SerialName("is_payment") val isPayment: Boolean = false,
+    val outcomes: List<String>? = null,
+)
+
+@Serializable
+data class CommandRequest(
+    val utterance: String,
+)
