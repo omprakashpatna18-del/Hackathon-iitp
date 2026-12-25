@@ -77,8 +77,18 @@ class IntentCompiler:
         assert last_exc is not None
         raise last_exc
 
-    async def compile_command(self, utterance: str, installed_apps_summary: str) -> CompiledIntentPlan:
+    async def compile_command(
+        self,
+        utterance: str,
+        installed_apps_summary: str,
+        conversation_history: str = "",
+    ) -> CompiledIntentPlan:
         """Compile any language/dialect command into a skill-routed English UI plan."""
+        history_block = (
+            f"\n\nRecent conversation context (resolve references like 'that one' / 'wahi wala' / 'same' from this):\n{conversation_history}"
+            if conversation_history
+            else ""
+        )
         system_instruction = (
             "You are the Intent Compiler for a hands-free Android Voice OS.\n"
             "The user may speak in ANY language or local dialect (Hindi, Hinglish, Bhojpuri, Tamil, Marathi, "
@@ -103,7 +113,7 @@ class IntentCompiler:
             "   - Flipkart search: `https://www.flipkart.com/search?q=<query_with_plus>` with app_package `com.flipkart.android`\n"
             "   - Google Maps search: `geo:0,0?q=<place_with_plus>` with app_package `com.google.android.apps.maps`\n"
             "   - Otherwise prefer setting `app_package` directly (never guess `intent:#Intent...` URIs).\n\n"
-            f"Installed apps on this phone:\n{installed_apps_summary}"
+            f"Installed apps on this phone:\n{installed_apps_summary}{history_block}"
         )
 
         response = await self._generate_with_fallback(

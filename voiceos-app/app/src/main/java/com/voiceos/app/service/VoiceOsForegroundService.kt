@@ -274,6 +274,11 @@ class VoiceOsForegroundService : Service() {
                         voice.speak(summary, prefs.language)
                     }
                 }
+                "status_pulse" -> {
+                    val word = data["word"]?.jsonPrimitive?.content ?: "Working"
+                    val detail = data["detail"]?.jsonPrimitive?.content.orEmpty()
+                    AppState.update { it.copy(statusWord = word, statusDetail = detail) }
+                }
             }
         }
     }

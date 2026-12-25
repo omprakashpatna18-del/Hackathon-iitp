@@ -9,7 +9,9 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+import json as _json
 
 from src.brain.autonomy_policy import AutonomyPolicy
 from src.brain.context_store import ContextStore
@@ -78,8 +80,30 @@ context_store = ContextStore()
 autonomy_policy = AutonomyPolicy()
 insight_engine = InsightEngine(store=context_store, policy=autonomy_policy)
 event_bus = EventBus()
-orchestrator = VoiceOSOrchestrator(context_store=context_store)
 broadcaster = EventBroadcaster()
+
+_sse_subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
+_last_status: dict[str, Any] = {"word": "Idle", "detail": "", "ts": time.time()}
+
+
+async def _emit_status_pulse(word: str, detail: str = "") -> None:
+    global _last_status
+    payload = {"word": word, "detail": PIIGuard.redact(detail), "ts": time.time()}
+    _last_status = payload
+    await broadcaster.emit("status_pulse", payload)
+    for q in list(_sse_subscribers):
+        if q.full():
+            try:
+                q.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+        try:
+            q.put_nowait(payload)
+        except asyncio.QueueFull:
+            pass
+
+
+orchestrator = VoiceOSOrchestrator(context_store=context_store, on_status=_emit_status_pulse)
 
 
 async def _handle_os_event(event: OSEvent) -> None:
@@ -387,6 +411,44 @@ async def update_preferences(req: PreferencesRequest) -> dict[str, Any]:
     for key, value in req.preferences.items():
         context_store.set_preference(key, value)
     return {"ok": True, "preferences": context_store.get_preferences()}
+
+
+@app.get("/memory", dependencies=[Depends(_verify_token)])
+async def get_memory(pairs: int = 5) -> dict[str, Any]:
+    """Return the last N conversation pairs stored in SQLite chat memory."""
+    return {"turns": context_store.get_recent_chat_turns(max_pairs=pairs), "status": _last_status}
+
+
+@app.delete("/memory", dependencies=[Depends(_verify_token)])
+async def clear_memory() -> dict[str, Any]:
+    """Clear short-term chat memory."""
+    context_store.clear_chat_memory()
+    return {"ok": True, "turns": []}
+
+
+@app.get("/stream/logs")
+async def stream_logs(token: str | None = None) -> StreamingResponse:
+    """SSE stream emitting live 1-word status updates every action and a 6s heartbeat."""
+    expected = os.getenv("API_AUTH_TOKEN", "").strip()
+    if expected and token != expected:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token.")
+
+    queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=50)
+    _sse_subscribers.add(queue)
+
+    async def event_gen():
+        try:
+            yield f"event: status\ndata: {_json.dumps(_last_status)}\n\n"
+            while True:
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=6.0)
+                    yield f"event: status\ndata: {_json.dumps(item)}\n\n"
+                except TimeoutError:
+                    yield f"event: status\ndata: {_json.dumps(_last_status)}\n\n"
+        finally:
+            _sse_subscribers.discard(queue)
+
+    return StreamingResponse(event_gen(), media_type="text/event-stream")
 
 
 @app.websocket("/ws/device")

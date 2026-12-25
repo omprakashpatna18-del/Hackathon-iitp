@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -229,6 +230,7 @@ class RemoteDeviceOperator:
         deep_link: str | None = None,
         app_package: str | None = None,
         mask: bool = True,
+        on_status: Callable[[str, str], Awaitable[None]] | None = None,
     ) -> TaskExecutionResult:
         """Drive the phone over WebSocket using Gemini Vision + UI tree reasoning."""
         conn = self.connection
@@ -295,6 +297,19 @@ class RemoteDeviceOperator:
                     action.action,
                     PIIGuard.redact(action.reason),
                 )
+                if on_status is not None:
+                    word_map = {
+                        "tap": "Tapping",
+                        "swipe": "Scrolling",
+                        "input_text": "Typing",
+                        "launch_app": "Opening",
+                        "open_uri": "Opening",
+                        "global_action": "Navigating",
+                        "wait": "Waiting",
+                        "complete": "Done",
+                        "fail": "Paused",
+                    }
+                    await on_status(word_map.get(action.action, "Working"), PIIGuard.redact(action.reason))
 
                 if action.action == "complete":
                     self.cache.clear(goal)

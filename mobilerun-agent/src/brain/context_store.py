@@ -94,6 +94,14 @@ class ContextStore:
                     outcome TEXT NOT NULL,
                     created_at REAL NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS chat_memory (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    role TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    created_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_chat_memory_id ON chat_memory(id DESC);
                 """
             )
             self._conn.commit()
@@ -367,6 +375,47 @@ class ContextStore:
                 (category, PIIGuard.redact(summary), risk_level, PIIGuard.redact(outcome), time.time()),
             )
             self._conn.commit()
+
+    def save_chat_turn(self, role: str, text: str) -> None:
+        """Store a PII-redacted conversation turn (keeps latest 20 messages / 10 pairs)."""
+        clean = PIIGuard.redact(text).strip()
+        if not clean:
+            return
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO chat_memory (role, text, created_at) VALUES (?, ?, ?)",
+                (role, clean, time.time()),
+            )
+            self._conn.execute(
+                """
+                DELETE FROM chat_memory WHERE id NOT IN (
+                    SELECT id FROM chat_memory ORDER BY id DESC LIMIT 20
+                )
+                """
+            )
+            self._conn.commit()
+
+    def get_recent_chat_turns(self, *, max_pairs: int = 5) -> list[dict[str, Any]]:
+        """Return the last N user/assistant pairs in chronological order."""
+        limit = max(2, max_pairs * 2)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT role, text, created_at FROM chat_memory ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in reversed(rows)]
+
+    def clear_chat_memory(self) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM chat_memory")
+            self._conn.commit()
+
+    def format_chat_memory_for_prompt(self, *, max_pairs: int = 5) -> str:
+        turns = self.get_recent_chat_turns(max_pairs=max_pairs)
+        if not turns:
+            return ""
+        lines = [f"{'User' if t['role'] == 'user' else 'Assistant'}: {t['text']}" for t in turns]
+        return "\n".join(lines)
 
     def build_context_snapshot(self, *, now: float | None = None) -> dict[str, Any]:
         """Compact, PII-safe snapshot used by InsightEngine and IntentCompiler."""

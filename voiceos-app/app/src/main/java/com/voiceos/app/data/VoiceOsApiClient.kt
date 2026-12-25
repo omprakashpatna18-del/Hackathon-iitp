@@ -130,6 +130,25 @@ class VoiceOsApiClient(private val prefs: AppPreferences) {
         }
     }
 
+    suspend fun getMemory(): Result<MemoryResponse> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder().url("${baseUrl()}/memory?pairs=5").withAuth().get().build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                json.decodeFromString<MemoryResponse>(resp.body?.string().orEmpty())
+            }
+        }
+    }
+
+    suspend fun clearMemory(): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder().url("${baseUrl()}/memory").withAuth().delete().build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            }
+        }
+    }
+
     fun openDeviceWebSocket(listener: WebSocketListener): WebSocket {
         val url = withTokenQuery("${wsBaseUrl()}/ws/device")
         return httpClient.newWebSocket(Request.Builder().url(url).build(), listener)

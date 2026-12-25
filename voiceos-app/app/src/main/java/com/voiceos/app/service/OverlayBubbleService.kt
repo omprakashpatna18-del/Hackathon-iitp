@@ -206,6 +206,7 @@ class OverlayBubbleService : Service(), LifecycleOwner, SavedStateRegistryOwner 
                     if (isExpanded) {
                         AirPodsPopupCard(
                             state = snap.orbState,
+                            statusWord = snap.statusWord,
                             message = if (snap.awaitingConfirmation) snap.confirmationPrompt else snap.lastSpokenText,
                             awaitingConfirmation = snap.awaitingConfirmation,
                             isPayment = snap.isPaymentConfirmation,
@@ -329,6 +330,7 @@ private fun FloatingVoiceBubble(state: OrbState, onClick: () -> Unit) {
 @Composable
 private fun AirPodsPopupCard(
     state: OrbState,
+    statusWord: String,
     message: String,
     awaitingConfirmation: Boolean,
     isPayment: Boolean,
@@ -371,7 +373,9 @@ private fun AirPodsPopupCard(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (isPayment) "PAYMENT GUARD" else "PHONE OS VOICE",
+                    text = if (isPayment) "PAYMENT GUARD"
+                    else if (state == OrbState.THINKING) statusWord.uppercase()
+                    else "PHONE OS VOICE",
                     color = Color(0xFF94A3B8),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,

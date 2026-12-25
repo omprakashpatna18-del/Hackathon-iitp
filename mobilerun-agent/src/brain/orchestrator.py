@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from src.brain.app_registry import AppRegistry
@@ -36,14 +37,23 @@ class VoiceOSOrchestrator:
         registry: AppRegistry | None = None,
         remote_operator: RemoteDeviceOperator | None = None,
         context_store: ContextStore | None = None,
+        on_status: Callable[[str, str], Awaitable[None]] | None = None,
     ) -> None:
         self.runner = runner or MobileAgentRunner()
         self.compiler = compiler or IntentCompiler()
         self.registry = registry or AppRegistry(device_serial=self.runner.device_serial)
         self.remote_operator = remote_operator or RemoteDeviceOperator(cache=self.runner.cache)
         self.context_store = context_store
+        self.on_status = on_status
         self.guardrails = GuardrailManager()
         self._device_lock = asyncio.Lock()
+
+    async def _emit_status(self, word: str, detail: str = "") -> None:
+        if self.on_status is not None:
+            try:
+                await self.on_status(word, PIIGuard.redact(detail))
+            except Exception:  # noqa: BLE001
+                pass
 
     @property
     def execution_mode(self) -> str:
@@ -58,6 +68,7 @@ class VoiceOSOrchestrator:
         app_package: str | None = None,
     ) -> TaskExecutionResult:
         """Prefer Zero-ADB /ws/device operator when connected; else fall back to ADB runner."""
+        await self._emit_status("Opening" if (app_package or deep_link) else "Running", goal)
         async with self._device_lock:
             if self.remote_operator.is_connected:
                 return await self.remote_operator.execute_goal(
@@ -65,6 +76,7 @@ class VoiceOSOrchestrator:
                     max_steps=max_steps,
                     deep_link=deep_link,
                     app_package=app_package,
+                    on_status=self._emit_status,
                 )
             return await self.runner.execute_goal(
                 goal,
@@ -84,14 +96,24 @@ class VoiceOSOrchestrator:
             await self.registry.refresh()
 
         safe_utterance = PIIGuard.redact(utterance)
+        await self._emit_status("Understanding", safe_utterance)
         apps_context = self.registry.summary_for_prompt()
+        conversation_history = ""
         if self.context_store is not None:
             prefs = self.context_store.get_preferences()
             if prefs:
                 pref_lines = "\n".join(f"- {k}: {v}" for k, v in prefs.items())
                 apps_context = f"{apps_context}\n\nUser preferences / aliases:\n{pref_lines}"
-        plan = await self.compiler.compile_command(safe_utterance, apps_context)
+            conversation_history = self.context_store.format_chat_memory_for_prompt(max_pairs=5)
+            self.context_store.save_chat_turn("user", safe_utterance)
+
+        plan = await self.compiler.compile_command(
+            safe_utterance,
+            apps_context,
+            conversation_history=conversation_history,
+        )
         logger.info("Compiled skill=%s lang=%s subtasks=%d", plan.skill_used, plan.user_language, len(plan.subtasks))
+        await self._emit_status("Planning", f"Skill: {plan.skill_used}")
         reply = await self._execute_subtasks(
             plan.subtasks,
             utterance=safe_utterance,
@@ -99,12 +121,14 @@ class VoiceOSOrchestrator:
             skill_used=plan.skill_used,
         )
         if self.context_store is not None:
+            self.context_store.save_chat_turn("assistant", reply.spoken_text)
             self.context_store.record_audit(
                 category="command",
                 summary=safe_utterance,
                 risk_level="high" if reply.awaiting_confirmation else "low",
                 outcome=reply.spoken_text,
             )
+        await self._emit_status("Confirming" if reply.awaiting_confirmation else "Done", reply.spoken_text)
         return reply
 
     async def confirm_pending(self) -> OrchestratorReply:

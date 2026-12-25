@@ -26,6 +26,9 @@ data class VoiceUiSnapshot(
     val batteryCharging: Boolean = false,
     val networkStatus: String = "unknown",
     val upcomingCalendar: List<ContextCalendarEvent> = emptyList(),
+    val statusWord: String = "Idle",
+    val statusDetail: String = "",
+    val memoryTurns: List<ChatMsg> = emptyList(),
     val overlayVisible: Boolean = false
 )
 

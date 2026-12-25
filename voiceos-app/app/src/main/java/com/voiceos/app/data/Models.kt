@@ -66,6 +66,18 @@ data class ApproveResponse(
 data class PreferencesRequest(val preferences: Map<String, String>)
 
 @Serializable
+data class MemoryTurnDto(val role: String = "user", val text: String = "")
+
+@Serializable
+data class MemoryStatusDto(val word: String = "Idle", val detail: String = "")
+
+@Serializable
+data class MemoryResponse(
+    val turns: List<MemoryTurnDto> = emptyList(),
+    val status: MemoryStatusDto = MemoryStatusDto()
+)
+
+@Serializable
 data class ContextCalendarEvent(
     val event_id: String = "",
     val title: String = "",

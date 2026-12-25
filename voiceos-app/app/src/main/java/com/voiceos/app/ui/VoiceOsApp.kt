@@ -236,6 +236,15 @@ fun VoiceOsApp(
             api.getContext().onSuccess { ctx ->
                 AppState.update { it.copy(upcomingCalendar = ctx.upcoming_calendar) }
             }
+            api.getMemory().onSuccess { mem ->
+                AppState.update {
+                    it.copy(
+                        memoryTurns = mem.turns.map { t -> ChatMsg(t.text, t.role == "user") },
+                        statusWord = mem.status.word,
+                        statusDetail = mem.status.detail
+                    )
+                }
+            }
             delay(6000L)
         }
     }
@@ -351,7 +360,16 @@ fun VoiceOsApp(
                                 }
                             }
                         )
-                        2 -> ContextScreen(snap = snap)
+                        2 -> ContextScreen(
+                            snap = snap,
+                            onClearMemory = {
+                                scope.launch {
+                                    api.clearMemory().onSuccess {
+                                        AppState.update { it.copy(memoryTurns = emptyList()) }
+                                    }
+                                }
+                            }
+                        )
                         3 -> SettingsScreen(prefs = prefs, api = api, context = context)
                     }
                 }
@@ -414,7 +432,7 @@ private fun VoiceHomeScreen(
             Box(Modifier.size(8.dp).background(if (online) SafeGreen else DangerRose, CircleShape))
             Text(
                 text = when {
-                    thinking -> "  Executing…"
+                    thinking -> "  ${snap.statusWord}…"
                     snap.remoteWsConnected -> "  Connected · Zero-ADB"
                     snap.backendConnected -> "  Connected · ${snap.executionMode}"
                     else -> "  Disconnected from PC"
@@ -463,7 +481,7 @@ private fun VoiceHomeScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(snap.messages) { ChatBubble(it) }
-                if (thinking) item { ThinkingBubble() }
+                if (thinking) item { ThinkingBubble(snap.statusWord) }
             }
         }
 
@@ -554,14 +572,14 @@ private fun ChatBubble(msg: ChatMsg) {
 }
 
 @Composable
-private fun ThinkingBubble() {
+private fun ThinkingBubble(statusWord: String) {
     Glass(radius = 28.dp) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(Modifier.size(34.dp), strokeWidth = 2.dp, color = Cyan)
                 Icon(Icons.Rounded.Psychology, null, Modifier.size(20.dp), tint = Violet)
             }
-            Text("  Voice OS is thinking…  ")
+            Text("  ${if (statusWord.isNotBlank() && statusWord != "Idle") statusWord else "Thinking"}…  ")
         }
     }
 }
@@ -656,8 +674,26 @@ private fun InsightCard(item: InsightDto, onApprove: () -> Unit, onDismiss: () -
 }
 
 @Composable
-private fun ContextScreen(snap: VoiceUiSnapshot) {
+private fun ContextScreen(snap: VoiceUiSnapshot, onClearMemory: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
+        GlassSection(Icons.Rounded.Psychology, "Live Status (SSE)") {
+            Text("${snap.statusWord}${if (snap.statusDetail.isNotBlank()) " — ${snap.statusDetail}" else ""}")
+        }
+        GlassSection(Icons.Rounded.AutoAwesome, "Chat Memory (Last 5)") {
+            if (snap.memoryTurns.isEmpty()) {
+                Text("No saved conversation turns yet.")
+            } else {
+                snap.memoryTurns.forEach { turn ->
+                    Text(
+                        "${if (turn.mine) "You" else "Voice OS"}: ${turn.text}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                OutlinedButton(onClick = onClearMemory, shape = RoundedCornerShape(14.dp)) {
+                    Text("Clear memory")
+                }
+            }
+        }
         GlassSection(Icons.Rounded.BatteryChargingFull, "Battery") {
             Text(if (snap.batteryLevel >= 0) "${snap.batteryLevel}% ${if (snap.batteryCharging) "(Charging)" else ""}" else "Waiting for signal…")
         }
