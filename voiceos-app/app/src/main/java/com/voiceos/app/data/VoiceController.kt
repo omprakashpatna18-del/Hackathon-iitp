@@ -31,7 +31,9 @@ class VoiceController(
         if (enableSpeech) tts = TextToSpeech(context.applicationContext) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
             if (ttsReady) {
-                tts?.language = Locale("en", "IN")
+                selectBestIndianVoice(Locale("en", "IN"))
+                tts?.setSpeechRate(0.94f)
+                tts?.setPitch(1.0f)
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         mainHandler.post { onSpeakingChanged(true) }
@@ -45,6 +47,31 @@ class VoiceController(
                     }
                 })
             }
+        }
+    }
+
+    private fun selectBestIndianVoice(targetLocale: Locale) {
+        val engine = tts ?: return
+        val langPrefix = targetLocale.language.lowercase()
+        val voices = runCatching { engine.voices?.toList().orEmpty() }.getOrDefault(emptyList())
+        val indianMatches = voices.filter { v ->
+            val loc = v.locale ?: return@filter false
+            loc.language.equals(langPrefix, ignoreCase = true) &&
+                loc.country.equals("IN", ignoreCase = true)
+        }
+        val preferred = indianMatches.maxByOrNull { v ->
+            var score = v.quality
+            val name = v.name.lowercase()
+            if (!v.isNetworkConnectionRequired) score += 200
+            if (name.contains("neural") || name.contains("wavenet")) score += 300
+            if (name.contains("-in-x-")) score += 100
+            if (name.contains("female") || name.contains("end") || name.contains("ena") || name.contains("hin")) score += 20
+            score
+        }
+        if (preferred != null) {
+            runCatching { engine.voice = preferred }
+        } else {
+            engine.language = targetLocale
         }
     }
 
@@ -113,16 +140,22 @@ class VoiceController(
                 "hindi" -> Locale("hi", "IN")
                 "marathi" -> Locale("mr", "IN")
                 "tamil" -> Locale("ta", "IN")
+                "telugu" -> Locale("te", "IN")
+                "bengali" -> Locale("bn", "IN")
                 else -> Locale("en", "IN")
             }
-            tts?.language = locale
+            selectBestIndianVoice(locale)
+            tts?.setSpeechRate(0.94f)
+            tts?.setPitch(1.0f)
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
         }
     }
 
     fun stopSpeaking() {
-        runCatching { tts?.stop() }
-        onSpeakingChanged(false)
+        mainHandler.post {
+            runCatching { tts?.stop() }
+            onSpeakingChanged(false)
+        }
     }
 
     fun release() {

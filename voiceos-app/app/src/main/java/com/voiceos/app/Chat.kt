@@ -38,13 +38,21 @@ fun Home(vm: MainViewModel, onMic: (() -> Unit)? = null) {
         ask
     }
     val thinking = vm.orb == Orb.THINKING
+    val appSnap by com.voiceos.app.data.AppState.snapshot.collectAsState()
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val list = rememberLazyListState()
-    LaunchedEffect(vm.messages.size, thinking) {
+    LaunchedEffect(vm.messages.size, thinking, appSnap.activePlan) {
         val count = vm.messages.size + if (thinking) 1 else 0
         if (count > 0) list.animateScrollToItem(count - 1)
     }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        appSnap.activePlan?.let { plan ->
+            com.voiceos.app.ui.AntigravityPlannerCard(
+                plan = plan,
+                onDismiss = { com.voiceos.app.data.AppState.update { it.copy(activePlan = null) } },
+                modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
+            )
+        }
         val h = vm.health
         val online = h != null && (h.remote_connected || h.adb_connected)
         if (vm.messages.isEmpty() && compact) {

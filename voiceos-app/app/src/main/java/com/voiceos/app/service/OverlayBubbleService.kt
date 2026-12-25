@@ -263,13 +263,17 @@ class OverlayBubbleService : Service(), LifecycleOwner, SavedStateRegistryOwner 
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_EXPAND) expandedState = true
+        if (intent?.action == ACTION_EXPAND) {
+            expandedState = true
+            voice.startListening(prefs.language)
+        }
         return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        expandedState = false
         AppState.update { it.copy(overlayVisible = false) }
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         runCatching { windowManager.removeView(overlayView) }

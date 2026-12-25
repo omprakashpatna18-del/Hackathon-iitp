@@ -28,6 +28,29 @@ class VoiceOsAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile
         var instance: VoiceOsAccessibilityService? = null
+
+        // Edge-Side PII Masking (Zero-Knowledge Mobile Automation):
+        // Redact sensitive values directly on-device before any UI tree leaves the phone.
+        private val CARD_RE = Regex("""\b(?:\d[ -]*?){13,16}\b""")
+        private val AADHAAR_RE = Regex("""\b\d{4}[ -]\d{4}[ -]\d{4}\b""")
+        private val PAN_RE = Regex("""\b[A-Z]{5}\d{4}[A-Z]\b""")
+        private val UPI_RE = Regex("""\b[a-zA-Z0-9._-]{2,64}@[a-zA-Z]{2,32}\b""")
+        private val EMAIL_RE = Regex("""\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b""")
+        private val OTP_RE = Regex("""(?i)\b(otp|pin|cvv|mpin|code)\s*[:=-]?\s*(\d{4,8})\b""")
+        private val PHONE_RE = Regex("""(?:\+?91[\s-]?)?\b[6-9]\d{9}\b""")
+
+        private fun redactEdgePii(raw: String): String {
+            if (raw.isBlank()) return raw
+            var s = raw
+            s = OTP_RE.replace(s) { "${it.groupValues[1]}: [REDACTED_OTP]" }
+            s = AADHAAR_RE.replace(s, "[REDACTED_AADHAAR]")
+            s = PAN_RE.replace(s, "[REDACTED_PAN]")
+            s = CARD_RE.replace(s, "[REDACTED_CARD]")
+            s = EMAIL_RE.replace(s, "[REDACTED_EMAIL]")
+            s = UPI_RE.replace(s, "[REDACTED_UPI]")
+            s = PHONE_RE.replace(s, "[REDACTED_PHONE]")
+            return s
+        }
     }
 
     private val nodeCache = ConcurrentHashMap<String, AccessibilityNodeInfo>()
@@ -66,8 +89,8 @@ class VoiceOsAccessibilityService : AccessibilityService() {
                     val rect = Rect()
                     node.getBoundsInScreen(rect)
                     val isPwd = node.isPassword
-                    val text = if (isPwd) "***" else (node.text?.toString().orEmpty())
-                    val desc = if (isPwd) "***" else (node.contentDescription?.toString().orEmpty())
+                    val text = if (isPwd) "***" else redactEdgePii(node.text?.toString().orEmpty())
+                    val desc = if (isPwd) "***" else redactEdgePii(node.contentDescription?.toString().orEmpty())
                     add(buildJsonObject {
                         put("node_id", nodeId)
                         put("text", text)

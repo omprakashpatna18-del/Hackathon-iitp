@@ -103,15 +103,19 @@ async def _emit_status_pulse(word: str, detail: str = "") -> None:
             pass
 
 
-orchestrator = VoiceOSOrchestrator(context_store=context_store, on_status=_emit_status_pulse)
+async def _emit_plan_update(plan: dict[str, Any]) -> None:
+    await broadcaster.emit("plan_update", plan)
 
 
-async def _handle_os_event(event: OSEvent) -> None:
-    """Core background autonomy pipeline: correlate OS signal, apply L0-L3 policy, emit/act."""
-    insight = await insight_engine.process_event(event)
-    if insight is None:
-        return
+orchestrator = VoiceOSOrchestrator(
+    context_store=context_store,
+    on_status=_emit_status_pulse,
+    on_plan=_emit_plan_update,
+)
 
+
+async def _dispatch_insight(event: OSEvent, insight: Any) -> None:
+    """Broadcast a generated insight and run safe L1_auto actions under _device_lock."""
     payload = insight.model_dump()
     if insight.suppressed:
         logger.info("Insight %s suppressed (%s)", insight.insight_id, insight.suppression_reason)
@@ -137,11 +141,12 @@ async def _handle_os_event(event: OSEvent) -> None:
         and orchestrator.remote_operator.is_connected
     ):
         context_store.update_insight_status(insight.insight_id, "auto_executing")
-        result = await orchestrator.remote_operator.execute_goal(
-            action.payload or "Turn on Power saving mode.",
-            app_package=action.target or "com.android.settings",
-            max_steps=10,
-        )
+        async with orchestrator._device_lock:
+            result = await orchestrator.remote_operator.execute_goal(
+                action.payload or "Turn on Power saving mode.",
+                app_package=action.target or "com.android.settings",
+                max_steps=10,
+            )
         status_label = "executed" if result.success else "failed"
         context_store.update_insight_status(insight.insight_id, status_label)
         context_store.record_audit("L1_auto", insight.spoken_brief, "low", result.summary)
@@ -149,6 +154,14 @@ async def _handle_os_event(event: OSEvent) -> None:
             "auto_action_executed",
             {"insight_id": insight.insight_id, "ok": result.success, "summary": result.summary},
         )
+
+
+async def _handle_os_event(event: OSEvent) -> None:
+    """Core background autonomy pipeline: correlate OS signal, apply L0-L3 policy, emit/act."""
+    insight = await insight_engine.process_event(event)
+    if insight is None:
+        return
+    await _dispatch_insight(event, insight)
 
 
 event_bus.subscribe(_handle_os_event)
@@ -176,6 +189,10 @@ async def lifespan(_: FastAPI):
     finally:
         portal.stop()
         portal_task.cancel()
+        try:
+            await portal_task
+        except asyncio.CancelledError:
+            pass
         await event_bus.stop()
 
 
@@ -267,10 +284,10 @@ async def cancel_action() -> CommandResponse:
 
 @app.post("/events", dependencies=[Depends(_verify_token)])
 async def ingest_event(event: OSEvent) -> dict[str, Any]:
-    """Ingest a background OS event over HTTP and return any generated ProactiveInsight."""
+    """Ingest a background OS event over HTTP and run the full dispatch pipeline."""
     insight = await insight_engine.process_event(event)
-    if insight is not None and not insight.suppressed:
-        await broadcaster.emit("proactive_insight", insight.model_dump())
+    if insight is not None:
+        await _dispatch_insight(event, insight)
     return {
         "accepted": True,
         "insight": insight.model_dump() if insight is not None else None,
@@ -293,6 +310,15 @@ async def approve_insight(insight_id: str) -> dict[str, Any]:
     item = context_store.get_insight(insight_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Insight not found.")
+
+    current_status = item.get("status", "pending")
+    if current_status in ("executed", "auto_executing", "in_progress", "dismissed"):
+        return {
+            "ok": False,
+            "already_handled": True,
+            "status": current_status,
+            "spoken_text": f"Already {current_status.replace('_', ' ')}.",
+        }
 
     action = item.get("suggested_action") or {}
     action_type = action.get("action_type", "none")
@@ -349,6 +375,7 @@ async def approve_insight(insight_id: str) -> dict[str, Any]:
     if action_type in fast_map:
         runner_fn, ok_text, method = fast_map[action_type]
         if orchestrator.remote_operator.is_connected:
+            context_store.update_insight_status(insight_id, "in_progress")
             res = await runner_fn()
             ok = bool(res.get("ok", False))
             spoken = ok_text if ok else "Could not complete that action on the phone."
@@ -359,8 +386,10 @@ async def approve_insight(insight_id: str) -> dict[str, Any]:
         return {"ok": False, "spoken_text": "No remote phone connected for fast OS action.", "method": method}
 
     if action_type in ("run_command", "enable_power_saver") and action.get("payload"):
+        context_store.update_insight_status(insight_id, "in_progress")
         reply = await orchestrator.handle_utterance(str(action["payload"]))
-        context_store.update_insight_status(insight_id, "executed")
+        final_status = "awaiting_confirmation" if reply.awaiting_confirmation else "executed"
+        context_store.update_insight_status(insight_id, final_status)
         return {
             "ok": True,
             "spoken_text": reply.spoken_text,
@@ -424,6 +453,32 @@ async def clear_memory() -> dict[str, Any]:
     """Clear short-term chat memory."""
     context_store.clear_chat_memory()
     return {"ok": True, "turns": []}
+
+
+@app.get("/tasks", dependencies=[Depends(_verify_token)])
+async def list_tasks(limit: int = 10) -> dict[str, Any]:
+    """Return the last 10 tasks with status (running, paused, completed, cancelled, failed)."""
+    return {
+        "tasks": orchestrator.get_tasks(limit=limit),
+        "paused_count": len(orchestrator._paused_tasks),
+        "awaiting_resume": orchestrator._awaiting_resume_prompt,
+        "active_plan": orchestrator.current_plan,
+    }
+
+
+@app.delete("/tasks", dependencies=[Depends(_verify_token)])
+async def clear_tasks() -> dict[str, Any]:
+    """Clear task history and paused task stack."""
+    orchestrator.clear_tasks()
+    return {"ok": True, "tasks": []}
+
+
+@app.post("/interrupt", response_model=CommandResponse, dependencies=[Depends(_verify_token)])
+async def interrupt_task() -> CommandResponse:
+    """Immediately stop the active task (used by 'Hey Voice OS stop')."""
+    reply = await orchestrator.interrupt_current(pause=False)
+    await broadcaster.emit("reply", {"spoken_text": reply.spoken_text, "awaiting_confirmation": False})
+    return CommandResponse(spoken_text=reply.spoken_text, awaiting_confirmation=False)
 
 
 @app.get("/stream/logs")

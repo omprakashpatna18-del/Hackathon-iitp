@@ -102,6 +102,16 @@ class ContextStore:
                     created_at REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_chat_memory_id ON chat_memory(id DESC);
+
+                CREATE TABLE IF NOT EXISTS task_history (
+                    task_id TEXT PRIMARY KEY,
+                    utterance TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    summary TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_task_history_updated ON task_history(updated_at DESC);
                 """
             )
             self._conn.commit()
@@ -416,6 +426,53 @@ class ContextStore:
             return ""
         lines = [f"{'User' if t['role'] == 'user' else 'Assistant'}: {t['text']}" for t in turns]
         return "\n".join(lines)
+
+    def create_task_entry(self, task_id: str, utterance: str, status: str = "running") -> None:
+        now = time.time()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO task_history (task_id, utterance, status, summary, created_at, updated_at)
+                VALUES (?, ?, ?, '', ?, ?)
+                """,
+                (task_id, PIIGuard.redact(utterance), status, now, now),
+            )
+            self._conn.execute(
+                """
+                DELETE FROM task_history WHERE task_id NOT IN (
+                    SELECT task_id FROM task_history ORDER BY updated_at DESC LIMIT 10
+                )
+                """
+            )
+            self._conn.commit()
+
+    def update_task_entry(self, task_id: str, status: str, summary: str = "") -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                UPDATE task_history SET status = ?, summary = ?, updated_at = ?
+                WHERE task_id = ?
+                """,
+                (status, PIIGuard.redact(summary), time.time(), task_id),
+            )
+            self._conn.commit()
+
+    def get_task_history(self, *, limit: int = 10) -> list[dict[str, Any]]:
+        capped = max(1, min(limit, 10))
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT task_id, utterance, status, summary, created_at, updated_at
+                FROM task_history ORDER BY updated_at DESC LIMIT ?
+                """,
+                (capped,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def clear_task_history(self) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM task_history")
+            self._conn.commit()
 
     def build_context_snapshot(self, *, now: float | None = None) -> dict[str, Any]:
         """Compact, PII-safe snapshot used by InsightEngine and IntentCompiler."""

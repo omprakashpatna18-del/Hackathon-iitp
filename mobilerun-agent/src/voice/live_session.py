@@ -24,7 +24,6 @@ LIVE_SYSTEM_INSTRUCTION = (
     "to say confirm (`confirm_pending_action`) or cancel (`cancel_pending_action`)."
 )
 
-CHUNK_DURATION_S = 512 / 16000  # 32 ms
 SILENCE_TIMEOUT_S = 1.2         # End turn after 1.2s of silence following speech
 
 
@@ -43,6 +42,7 @@ class GeminiLiveVoiceSession:
             http_options={"api_version": "v1beta"},
         )
         self.notification_queue: asyncio.Queue[str] = asyncio.Queue()
+        self._tool_tasks: set[asyncio.Task[Any]] = set()
 
     async def notify_user(self, brief: str) -> None:
         """Queue a proactive 1-sentence notification brief to whisper to the user."""
@@ -95,8 +95,9 @@ class GeminiLiveVoiceSession:
                         try:
                             await asyncio.gather(send_mic, send_notifs, recv)
                         finally:
-                            for task in (send_mic, send_notifs, recv):
+                            for task in (send_mic, send_notifs, recv, *self._tool_tasks):
                                 task.cancel()
+                            self._tool_tasks.clear()
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:  # noqa: BLE001
@@ -172,7 +173,9 @@ class GeminiLiveVoiceSession:
 
             tool_call = getattr(response, "tool_call", None)
             if tool_call:
-                asyncio.create_task(self._handle_tool_calls(session, tool_call))
+                task = asyncio.create_task(self._handle_tool_calls(session, tool_call))
+                self._tool_tasks.add(task)
+                task.add_done_callback(self._tool_tasks.discard)
 
     async def _handle_tool_calls(self, session: Any, tool_call: Any) -> None:
         responses: list[types.FunctionResponse] = []
