@@ -93,22 +93,6 @@ data class ContextResponse(
     val user_preferences: Map<String, String> = emptyMap()
 )
 
-@Serializable
-data class PlanStepDto(
-    val index: Int = 1,
-    val title: String = "",
-    val status: String = "pending"
-)
-
-@Serializable
-data class TaskPlanDto(
-    val task_id: String = "",
-    val title: String = "",
-    val skill: String = "",
-    val overall: String = "running",
-    val steps: List<PlanStepDto> = emptyList()
-)
-
 enum class OrbState {
     IDLE,
     LISTENING,

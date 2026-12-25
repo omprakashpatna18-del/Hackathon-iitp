@@ -17,7 +17,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.voiceos.app.ui.TasksDashboardCard
 import kotlinx.serialization.json.*
 
 fun JsonObject.str(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
@@ -90,11 +89,7 @@ fun Header(title: String, subtitle: String, refresh: () -> Unit) {
 
 @Composable
 fun PhoneContext(vm: MainViewModel) {
-    LaunchedEffect(Unit) {
-        vm.loadContext()
-        vm.loadTasks()
-    }
-    val appSnap by com.voiceos.app.data.AppState.snapshot.collectAsState()
+    LaunchedEffect(Unit) { vm.loadContext() }
     val snapshot = vm.snapshot
     val sections = remember {
         listOf(
@@ -118,14 +113,11 @@ fun PhoneContext(vm: MainViewModel) {
                     Text("  Shared device information", style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { vm.loadContext(force = true); vm.loadTasks() }) {
+                    TextButton(onClick = { vm.loadContext(force = true) }) {
                         Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(17.dp)); Spacer(Modifier.width(5.dp)); Text("Refresh")
                     }
                 }
             }
-        }
-        item(key = "tasks_dashboard") {
-            TasksDashboardCard(vm = vm, activePlan = appSnap.activePlan)
         }
         if (snapshot == null) {
             item {

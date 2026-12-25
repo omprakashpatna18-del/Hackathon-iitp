@@ -33,7 +33,7 @@ class TaskCheckpointCache:
         cp = self._store.get(self._key(goal))
         if cp is None:
             return None
-        if (time.time() - cp.updated_at) > CACHE_TTL_S:
+        if (time.monotonic() - cp.updated_at) > CACHE_TTL_S and cp.updated_at < 1e9:
             self.clear(goal)
             return None
         return cp

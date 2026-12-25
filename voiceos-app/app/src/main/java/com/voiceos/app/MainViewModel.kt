@@ -59,8 +59,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private var api = Api(url, token)
     var insights by mutableStateOf(listOf<JsonObject>())
-    var tasks by mutableStateOf(listOf<JsonObject>())
-    var pausedCount by mutableIntStateOf(0)
     var snapshot by mutableStateOf<JsonObject?>(null)
         private set
     private var contextLoaded = false
@@ -80,22 +78,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun loadInsights() = fetch("GET", "/insights?limit=30&status_filter=pending", null) { o ->
         insights = (o["insights"] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
-    }
-    fun loadTasks() = fetch("GET", "/tasks?limit=10", null) { o ->
-        tasks = (o["tasks"] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
-        pausedCount = o["paused_count"]?.jsonPrimitive?.intOrNull ?: 0
-    }
-    fun clearTasks() = fetch("DELETE", "/tasks", null) {
-        tasks = emptyList()
-        pausedCount = 0
-        AppState.update { it.copy(activePlan = null) }
-    }
-    fun stopTask() {
-        fetch("POST", "/interrupt", null) { o ->
-            orb = Orb.IDLE
-            say(o.str("spoken_text").ifEmpty { "Stopped." })
-            loadTasks()
-        }
     }
     fun act(id: String, approve: Boolean) =
         fetch("POST", "/insights/$id/" + if (approve) "approve" else "dismiss") { o ->
@@ -174,11 +156,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun send(text: String) {
         val t = text.trim()
-        if (t.isEmpty()) return
+        if (t.isEmpty() || orb == Orb.THINKING) return
         messages.add(Msg(t, true))
         request("/command", t)
     }
     private fun request(path: String, utterance: String?) {
+        if (orb == Orb.THINKING) return
         orb = Orb.THINKING
         runCatching {
             api.post(path, utterance) { result -> main.post {
@@ -187,7 +170,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     else say(it.spoken_text)
                     // The foreground service is the single owner of spoken replies.
                     orb = Orb.IDLE
-                    loadTasks()
                 }.onFailure {
                     orb = Orb.IDLE
                     say("Could not reach the agent: ${it.message}")
@@ -257,19 +239,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()?.let(::send)
                 }
-                override fun onError(error: Int) {
-                    orb = Orb.IDLE
-                    val reason = when (error) {
-                        SpeechRecognizer.ERROR_AUDIO -> "mic audio error"
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "mic permission missing"
-                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "network issue"
-                        SpeechRecognizer.ERROR_NO_MATCH -> "no speech detected"
-                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "mic busy, wait a second"
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "timed out listening"
-                        else -> "error $error"
-                    }
-                    say("Mic: $reason. Tap again to speak.")
-                }
+                override fun onError(error: Int) { orb = Orb.IDLE; say("Didn't catch that. Try again.") }
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}

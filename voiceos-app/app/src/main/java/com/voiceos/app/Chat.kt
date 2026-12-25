@@ -38,21 +38,13 @@ fun Home(vm: MainViewModel, onMic: (() -> Unit)? = null) {
         ask
     }
     val thinking = vm.orb == Orb.THINKING
-    val appSnap by com.voiceos.app.data.AppState.snapshot.collectAsState()
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val list = rememberLazyListState()
-    LaunchedEffect(vm.messages.size, thinking, appSnap.activePlan) {
+    LaunchedEffect(vm.messages.size, thinking) {
         val count = vm.messages.size + if (thinking) 1 else 0
         if (count > 0) list.animateScrollToItem(count - 1)
     }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        appSnap.activePlan?.let { plan ->
-            com.voiceos.app.ui.AntigravityPlannerCard(
-                plan = plan,
-                onDismiss = { com.voiceos.app.data.AppState.update { it.copy(activePlan = null) } },
-                modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
-            )
-        }
         val h = vm.health
         val online = h != null && (h.remote_connected || h.adb_connected)
         if (vm.messages.isEmpty() && compact) {
@@ -120,22 +112,12 @@ private fun Composer(vm: MainViewModel, thinking: Boolean, speak: () -> Unit) {
     Glass(Modifier.fillMaxWidth().padding(bottom = 4.dp), 30.dp, solid = true) {
         Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
             TextField(typed, { typed = it }, Modifier.weight(1f), singleLine = true,
-                placeholder = { Text(if (vm.orb == Orb.LISTENING) "Listening…" else if (thinking) "Interrupt or ask new task…" else "Message Voice OS") },
+                placeholder = { Text(if (vm.orb == Orb.LISTENING) "Listening…" else "Message Voice OS") },
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
-            if (thinking && typed.isBlank()) {
-                FilledIconButton(
-                    onClick = { vm.stopTask() },
-                    modifier = Modifier.size(44.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFFEF4444))
-                ) {
-                    Icon(Icons.Rounded.Stop, "Stop task", tint = Color.White)
-                }
-                Spacer(Modifier.width(6.dp))
-            }
             FilledIconButton({ if (typed.isBlank()) speak() else { vm.send(typed); typed = "" } },
-                Modifier.size(48.dp)) {
+                Modifier.size(48.dp), enabled = !thinking) {
                 val icon = if (typed.isNotBlank()) Icons.AutoMirrored.Rounded.Send
                     else if (vm.orb == Orb.LISTENING) Icons.Rounded.GraphicEq else Icons.Rounded.Mic
                 Crossfade(icon, animationSpec = tween(140), label = "send") {

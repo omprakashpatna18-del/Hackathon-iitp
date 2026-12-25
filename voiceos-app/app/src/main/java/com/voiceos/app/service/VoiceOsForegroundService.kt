@@ -24,9 +24,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.provider.AlarmClock
 import android.provider.CalendarContract
-import android.provider.Settings
 import android.telecom.TelecomManager
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
@@ -38,7 +36,6 @@ import com.voiceos.app.data.AppPreferences
 import com.voiceos.app.data.AppState
 import com.voiceos.app.data.InsightDto
 import com.voiceos.app.data.OrbState
-import com.voiceos.app.data.TaskPlanDto
 import com.voiceos.app.data.VoiceController
 import com.voiceos.app.data.VoiceOsApiClient
 import kotlinx.coroutines.CoroutineScope
@@ -98,8 +95,6 @@ class VoiceOsForegroundService : Service() {
     private var lastSpokenPulseMs = 0L
     private var lastSpokenPulseWord = ""
     private var reconnectDelayMs = 2000L
-    @Volatile
-    private var isDestroyed = false
     private var batteryReceiver: BroadcastReceiver? = null
     private var calendarObserver: ContentObserver? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -137,7 +132,6 @@ class VoiceOsForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        isDestroyed = true
         unregisterOsObservers()
         deviceWs?.close(1000, "Service stopped")
         eventsWs?.close(1000, "Service stopped")
@@ -183,12 +177,11 @@ class VoiceOsForegroundService : Service() {
 
     private fun scheduleDeviceReconnect() {
         AppState.update { it.copy(remoteWsConnected = false) }
-        if (isDestroyed) return
         val wait = reconnectDelayMs
         reconnectDelayMs = (reconnectDelayMs * 2).coerceAtMost(30_000L)
         scope.launch {
             delay(wait)
-            if (!isDestroyed) connectDeviceWebSocket()
+            connectDeviceWebSocket()
         }
     }
 
@@ -205,7 +198,7 @@ class VoiceOsForegroundService : Service() {
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 AppState.update { it.copy(backendConnected = false) }
-                if (!isDestroyed) scope.launch { delay(5000L); if (!isDestroyed) connectEventsWebSocket() }
+                scope.launch { delay(5000L); connectEventsWebSocket() }
             }
         })
     }
@@ -269,7 +262,6 @@ class VoiceOsForegroundService : Service() {
                         )
                     }
                     Session.vm?.showConfirmation(spoken, isPay)
-                    OverlayBubbleService.showPopup(this, autoListen = false)
                     voice.speak(spoken, prefs.language)
                 }
                 "proactive_insight" -> {
@@ -287,28 +279,21 @@ class VoiceOsForegroundService : Service() {
                         voice.speak(summary, prefs.language)
                     }
                 }
-                "plan_update" -> {
-                    val plan = json.decodeFromString<TaskPlanDto>(data.toString())
-                    AppState.update { it.copy(activePlan = plan) }
-                }
                 "status_pulse" -> {
                     val word = data["word"]?.jsonPrimitive?.content ?: "Working"
                     val detail = data["detail"]?.jsonPrimitive?.content.orEmpty()
                     AppState.update { it.copy(statusWord = word, statusDetail = detail) }
                     val now = System.currentTimeMillis()
-                    val normalized = word.lowercase()
-                    val skipWords = setOf("idle", "done")
+                    val skipWords = setOf("idle", "done", "confirming", "paused")
                     if (
-                        normalized !in skipWords &&
+                        word.lowercase() !in skipWords &&
                         !AppState.snapshot.value.awaitingConfirmation &&
-                        normalized != lastSpokenPulseWord &&
-                        (now - lastSpokenPulseMs) >= 6_000L
+                        (word != lastSpokenPulseWord || (now - lastSpokenPulseMs) >= 7000L) &&
+                        (now - lastSpokenPulseMs) >= 5000L
                     ) {
                         lastSpokenPulseMs = now
-                        lastSpokenPulseWord = normalized
+                        lastSpokenPulseWord = word
                         voice.speak(word, prefs.language)
-                    } else if (normalized == "done" || normalized == "idle") {
-                        lastSpokenPulseWord = ""
                     }
                 }
             }
@@ -374,12 +359,6 @@ class VoiceOsForegroundService : Service() {
             }
             "answer_call" -> handleAnswerCall()
             "reject_call" -> handleRejectCall()
-            "stop_alarm" -> handleAlarmAction(AlarmClock.ACTION_DISMISS_ALARM, cmd["label"]?.jsonPrimitive?.content.orEmpty())
-            "snooze_alarm" -> handleAlarmAction(
-                AlarmClock.ACTION_SNOOZE_ALARM,
-                cmd["label"]?.jsonPrimitive?.content.orEmpty(),
-                cmd["minutes"]?.jsonPrimitive?.intOrNull ?: 10
-            )
             "set_system_setting" -> handleSystemSetting(
                 cmd["setting"]?.jsonPrimitive?.content.orEmpty(),
                 cmd["value"]?.jsonPrimitive?.content.orEmpty()
@@ -396,7 +375,6 @@ class VoiceOsForegroundService : Service() {
                     )
                 }
                 Session.vm?.showConfirmation(msg, true)
-                OverlayBubbleService.showPopup(this, autoListen = false)
                 voice.speak(msg, prefs.language)
                 true to null
             }
@@ -434,19 +412,6 @@ class VoiceOsForegroundService : Service() {
         true to null
     }.getOrElse { false to (it.message ?: "endCall failed") }
 
-    private fun handleAlarmAction(action: String, label: String, minutes: Int = 10): Pair<Boolean, String?> = runCatching {
-        val intent = Intent(action).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_ALL)
-            if (label.isNotBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, label)
-            if (action == AlarmClock.ACTION_SNOOZE_ALARM) {
-                putExtra(AlarmClock.EXTRA_ALARM_SNOOZE_DURATION, minutes.coerceIn(1, 60))
-            }
-        }
-        startActivity(intent)
-        true to null
-    }.getOrElse { false to (it.message ?: "Alarm action failed") }
-
     private fun handleSystemSetting(setting: String, value: String): Pair<Boolean, String?> = runCatching {
         when (setting.lowercase()) {
             "flashlight" -> {
@@ -460,26 +425,6 @@ class VoiceOsForegroundService : Service() {
                 val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                 val target = value.toIntOrNull()?.coerceIn(0, max) ?: (max / 2)
                 am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
-                true to null
-            }
-            "dnd" -> {
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                if (!nm.isNotificationPolicyAccessGranted) {
-                    return false to "Do Not Disturb access not granted"
-                }
-                val enable = value.equals("on", true) || value.equals("true", true)
-                nm.setInterruptionFilter(
-                    if (enable) NotificationManager.INTERRUPTION_FILTER_PRIORITY
-                    else NotificationManager.INTERRUPTION_FILTER_ALL
-                )
-                true to null
-            }
-            "brightness" -> {
-                if (!Settings.System.canWrite(this)) {
-                    return false to "Modify system settings permission missing"
-                }
-                val level = value.toIntOrNull()?.coerceIn(0, 255) ?: 128
-                Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, level)
                 true to null
             }
             else -> false to "Unsupported setting: $setting"

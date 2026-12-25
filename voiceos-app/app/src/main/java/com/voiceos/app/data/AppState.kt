@@ -29,7 +29,6 @@ data class VoiceUiSnapshot(
     val statusWord: String = "Idle",
     val statusDetail: String = "",
     val memoryTurns: List<ChatMsg> = emptyList(),
-    val activePlan: TaskPlanDto? = null,
     val overlayVisible: Boolean = false
 )
 

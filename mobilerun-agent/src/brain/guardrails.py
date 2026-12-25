@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from src.brain.intent_compiler import SubTaskPlan
 
-CONFIRMATION_TTL_S = 180.0
+CONFIRMATION_TTL_S = 60.0
 
 PAYMENT_PACKAGES = {
     "com.google.android.apps.nbu.paisa.user",  # Google Pay
@@ -22,33 +22,6 @@ _HIGH_RISK_RE = re.compile(
     r"\b(send|reply|message|post|tweet|delete|remove|uninstall|book|order|confirm|purchase|buy|reset)\b",
     re.IGNORECASE,
 )
-_SCAM_UPI_RE = re.compile(
-    r"(enter\s+pin\s+to\s+receive|claim\s+(?:cashback|refund|prize|lottery)|kyc\s+(?:expired|blocked|urgent)|share\s+otp|remote\s+access\s+app|anydesk|teamviewer)",
-    re.IGNORECASE,
-)
-_DARK_PATTERN_RE = re.compile(
-    r"(auto[- ]?renew(?:al)?\s+enabled|pre[- ]?selected\s+add[- ]?on|subscription\s+starts?\s+automatically|hidden\s+convenience\s+fee)",
-    re.IGNORECASE,
-)
-
-
-def inspect_agentic_firewall(text: str) -> dict[str, str] | None:
-    """Agentic Firewall: detect phishing, fake UPI receive requests, and UI dark patterns."""
-    if not text:
-        return None
-    if _SCAM_UPI_RE.search(text):
-        return {
-            "threat": "scam_or_phishing",
-            "severity": "critical",
-            "warning": "Security warning: This looks like a scam or fake UPI request. Never enter your PIN to receive money or share an OTP.",
-        }
-    if _DARK_PATTERN_RE.search(text):
-        return {
-            "threat": "dark_pattern",
-            "severity": "medium",
-            "warning": "Heads up: I spotted a possible auto-renew or pre-checked add-on on this screen. Review before confirming.",
-        }
-    return None
 
 
 @dataclass(slots=True)

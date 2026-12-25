@@ -345,12 +345,7 @@ fun VoiceOsApp(
                             onApprove = { id ->
                                 scope.launch {
                                     api.approveInsight(id).onSuccess { res ->
-                                        val nextStatus = when {
-                                            res.awaiting_confirmation -> "awaiting_confirmation"
-                                            res.ok -> "executed"
-                                            else -> "failed"
-                                        }
-                                        AppState.setInsightStatus(id, nextStatus)
+                                        AppState.setInsightStatus(id, "executed")
                                         AppState.addMessage(res.spoken_text, mine = false)
                                         onSpeakText(res.spoken_text)
                                     }

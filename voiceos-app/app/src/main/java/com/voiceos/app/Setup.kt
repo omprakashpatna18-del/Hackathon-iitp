@@ -37,6 +37,7 @@ private fun isAccessibilityOn(c: Context): Boolean {
     return Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
         .orEmpty().split(':').any { ComponentName.unflattenFromString(it) == mine }
 }
+
 @Composable
 fun DeviceSetup(vm: MainViewModel) {
     val context = LocalContext.current
@@ -126,3 +127,4 @@ fun DeviceSetup(vm: MainViewModel) {
         }
     }
 }
+
