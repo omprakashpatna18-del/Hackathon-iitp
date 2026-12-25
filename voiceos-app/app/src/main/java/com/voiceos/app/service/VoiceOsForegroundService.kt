@@ -92,6 +92,8 @@ class VoiceOsForegroundService : Service() {
     private var eventsWs: WebSocket? = null
     private var lastBatteryLevel = -1
     private var lastBatteryCharging = false
+    private var lastSpokenPulseMs = 0L
+    private var lastSpokenPulseWord = ""
     private var reconnectDelayMs = 2000L
     private var batteryReceiver: BroadcastReceiver? = null
     private var calendarObserver: ContentObserver? = null
@@ -278,6 +280,18 @@ class VoiceOsForegroundService : Service() {
                     val word = data["word"]?.jsonPrimitive?.content ?: "Working"
                     val detail = data["detail"]?.jsonPrimitive?.content.orEmpty()
                     AppState.update { it.copy(statusWord = word, statusDetail = detail) }
+                    val now = System.currentTimeMillis()
+                    val skipWords = setOf("idle", "done", "confirming", "paused")
+                    if (
+                        word.lowercase() !in skipWords &&
+                        !AppState.snapshot.value.awaitingConfirmation &&
+                        (word != lastSpokenPulseWord || (now - lastSpokenPulseMs) >= 7000L) &&
+                        (now - lastSpokenPulseMs) >= 5000L
+                    ) {
+                        lastSpokenPulseMs = now
+                        lastSpokenPulseWord = word
+                        voice.speak(word, prefs.language)
+                    }
                 }
             }
         }
