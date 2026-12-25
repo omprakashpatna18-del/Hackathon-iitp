@@ -176,6 +176,50 @@ class RemoteDeviceOperator:
             return {"ok": False, "error": "No remote phone connected."}
         return await conn.send_command({"type": "sync_calendar"}, timeout=10.0)
 
+    async def answer_call(self) -> dict[str, Any]:
+        """Accept the currently ringing call via TelecomManager.acceptRingingCall()."""
+        conn = self.connection
+        if conn is None:
+            return {"ok": False, "error": "No remote phone connected."}
+        return await conn.send_command({"type": "answer_call"}, timeout=8.0)
+
+    async def reject_call(self) -> dict[str, Any]:
+        """Decline/end the currently ringing call via TelecomManager.endCall()."""
+        conn = self.connection
+        if conn is None:
+            return {"ok": False, "error": "No remote phone connected."}
+        return await conn.send_command({"type": "reject_call"}, timeout=8.0)
+
+    async def place_call(self, number: str) -> dict[str, Any]:
+        """Place a phone call via ACTION_CALL / ACTION_DIAL Intent."""
+        conn = self.connection
+        if conn is None:
+            return {"ok": False, "error": "No remote phone connected."}
+        return await conn.send_command({"type": "open_uri", "uri": f"tel:{number}"}, timeout=8.0)
+
+    async def stop_alarm(self, alarm_id: str = "") -> dict[str, Any]:
+        conn = self.connection
+        if conn is None:
+            return {"ok": False, "error": "No remote phone connected."}
+        return await conn.send_command({"type": "stop_alarm", "alarm_id": alarm_id}, timeout=8.0)
+
+    async def snooze_alarm(self, alarm_id: str = "", minutes: int = 10) -> dict[str, Any]:
+        conn = self.connection
+        if conn is None:
+            return {"ok": False, "error": "No remote phone connected."}
+        return await conn.send_command(
+            {"type": "snooze_alarm", "alarm_id": alarm_id, "minutes": minutes}, timeout=8.0
+        )
+
+    async def set_system_setting(self, setting: str, value: str) -> dict[str, Any]:
+        """Toggle flashlight, volume, DND, or brightness natively without UI tapping."""
+        conn = self.connection
+        if conn is None:
+            return {"ok": False, "error": "No remote phone connected."}
+        return await conn.send_command(
+            {"type": "set_system_setting", "setting": setting, "value": value}, timeout=8.0
+        )
+
     async def execute_goal(
         self,
         goal: str,

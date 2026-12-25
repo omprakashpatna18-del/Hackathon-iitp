@@ -1,4 +1,4 @@
-"""Unified OS event models for background autonomous reasoning."""
+"""Unified OS event models for background autonomous reasoning across all phone events."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ OSEventType = Literal[
     "location",
     "foreground_app",
     "alarm",
+    "emergency",
     "device_state",
 ]
 
@@ -41,14 +42,21 @@ class SuggestedAction(BaseModel):
 
     action_type: Literal[
         "reply_notification",
+        "answer_call",
+        "reject_call",
+        "call_back",
+        "stop_alarm",
+        "snooze_alarm",
+        "set_system_setting",
+        "enable_power_saver",
+        "trigger_sos",
         "run_command",
         "open_app",
-        "enable_power_saver",
-        "snooze_reminder",
         "none",
     ] = "none"
-    target: str = Field(default="", description="Notification key, package name, or command target.")
-    payload: str = Field(default="", description="Draft reply text or compiled voice command.")
+    target: str = Field(default="", description="Notification key, phone number, setting name, or package.")
+    payload: str = Field(default="", description="Draft reply text, setting value, snooze minutes, or command.")
+    dismiss_action_type: Literal["reject_call", "snooze_alarm", "none"] = "none"
     risk_level: Literal["low", "medium", "high"] = "medium"
 
 

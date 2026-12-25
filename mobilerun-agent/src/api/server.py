@@ -265,7 +265,7 @@ async def list_insights(
 
 @app.post("/insights/{insight_id}/approve", dependencies=[Depends(_verify_token)])
 async def approve_insight(insight_id: str) -> dict[str, Any]:
-    """Execute the suggested action attached to a proactive insight."""
+    """Execute the suggested action attached to a proactive insight (call, alarm, reply, SOS, etc.)."""
     item = context_store.get_insight(insight_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Insight not found.")
@@ -273,17 +273,66 @@ async def approve_insight(insight_id: str) -> dict[str, Any]:
     action = item.get("suggested_action") or {}
     action_type = action.get("action_type", "none")
 
-    if action_type == "reply_notification" and orchestrator.remote_operator.is_connected:
-        res = await orchestrator.remote_operator.reply_notification(
-            str(action.get("target") or ""),
-            str(action.get("payload") or ""),
-        )
-        ok = bool(res.get("ok", False))
-        context_store.update_insight_status(insight_id, "executed" if ok else "failed")
-        spoken = "Reply sent." if ok else "Could not send quick reply."
-        context_store.record_audit("insight_approve", item["spoken_brief"], "medium", spoken)
-        await broadcaster.emit("reply", {"spoken_text": spoken, "awaiting_confirmation": False})
-        return {"ok": ok, "spoken_text": spoken, "method": "remote_input"}
+    fast_map = {
+        "reply_notification": (
+            lambda: orchestrator.remote_operator.reply_notification(
+                str(action.get("target") or ""), str(action.get("payload") or "")
+            ),
+            "Reply sent.",
+            "remote_input",
+        ),
+        "answer_call": (
+            orchestrator.remote_operator.answer_call,
+            "Call picked up.",
+            "telecom_answer",
+        ),
+        "reject_call": (
+            orchestrator.remote_operator.reject_call,
+            "Call declined.",
+            "telecom_reject",
+        ),
+        "call_back": (
+            lambda: orchestrator.remote_operator.place_call(str(action.get("target") or "")),
+            "Calling back now.",
+            "tel_intent",
+        ),
+        "trigger_sos": (
+            lambda: orchestrator.remote_operator.place_call(str(action.get("target") or "")),
+            "Calling your emergency contact.",
+            "sos_call",
+        ),
+        "stop_alarm": (
+            lambda: orchestrator.remote_operator.stop_alarm(str(action.get("target") or "")),
+            "Alarm stopped.",
+            "alarm_stop",
+        ),
+        "snooze_alarm": (
+            lambda: orchestrator.remote_operator.snooze_alarm(
+                str(action.get("target") or ""), int(action.get("payload") or 10)
+            ),
+            "Alarm snoozed.",
+            "alarm_snooze",
+        ),
+        "set_system_setting": (
+            lambda: orchestrator.remote_operator.set_system_setting(
+                str(action.get("target") or ""), str(action.get("payload") or "")
+            ),
+            "Setting updated.",
+            "system_setting",
+        ),
+    }
+
+    if action_type in fast_map:
+        runner_fn, ok_text, method = fast_map[action_type]
+        if orchestrator.remote_operator.is_connected:
+            res = await runner_fn()
+            ok = bool(res.get("ok", False))
+            spoken = ok_text if ok else "Could not complete that action on the phone."
+            context_store.update_insight_status(insight_id, "executed" if ok else "failed")
+            context_store.record_audit("insight_approve", item["spoken_brief"], action.get("risk_level", "medium"), spoken)
+            await broadcaster.emit("reply", {"spoken_text": spoken, "awaiting_confirmation": False})
+            return {"ok": ok, "spoken_text": spoken, "method": method}
+        return {"ok": False, "spoken_text": "No remote phone connected for fast OS action.", "method": method}
 
     if action_type in ("run_command", "enable_power_saver") and action.get("payload"):
         reply = await orchestrator.handle_utterance(str(action["payload"]))
@@ -300,11 +349,32 @@ async def approve_insight(insight_id: str) -> dict[str, Any]:
 
 
 @app.post("/insights/{insight_id}/dismiss", dependencies=[Depends(_verify_token)])
-async def dismiss_insight(insight_id: str) -> dict[str, Any]:
-    updated = context_store.update_insight_status(insight_id, "dismissed")
-    if not updated:
+async def dismiss_insight(insight_id: str, execute_dismiss_action: bool = True) -> dict[str, Any]:
+    item = context_store.get_insight(insight_id)
+    if item is None:
         raise HTTPException(status_code=404, detail="Insight not found.")
-    return {"ok": True, "insight_id": insight_id, "status": "dismissed"}
+
+    action = item.get("suggested_action") or {}
+    dismiss_type = action.get("dismiss_action_type", "none")
+    method = "dismiss"
+    spoken = "Okay, dismissed."
+
+    if execute_dismiss_action and orchestrator.remote_operator.is_connected:
+        if dismiss_type == "reject_call":
+            await orchestrator.remote_operator.reject_call()
+            method = "telecom_reject"
+            spoken = "Call declined."
+        elif dismiss_type == "snooze_alarm":
+            await orchestrator.remote_operator.snooze_alarm(
+                str(action.get("target") or ""), int(action.get("payload") or 10)
+            )
+            method = "alarm_snooze"
+            spoken = "Alarm snoozed for 10 minutes."
+
+    context_store.update_insight_status(insight_id, "dismissed")
+    context_store.record_audit("insight_dismiss", item["spoken_brief"], "low", spoken)
+    await broadcaster.emit("reply", {"spoken_text": spoken, "awaiting_confirmation": False})
+    return {"ok": True, "insight_id": insight_id, "status": "dismissed", "method": method, "spoken_text": spoken}
 
 
 @app.get("/context", dependencies=[Depends(_verify_token)])

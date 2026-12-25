@@ -107,10 +107,16 @@ See [ZERO_ADB_PROTOCOL.md](./ZERO_ADB_PROTOCOL.md) for the exact schemas (`devic
 * When PC sends `{"type": "reply_notification", "notification_key": key, "text": "..."}`:
   * Fill the cached `RemoteInput` bundle with `text`, fire `action.actionIntent.send(...)`, and return `action_result` (`ok: true`) — **<0.3s, 0 screen taps!**
 
-### C. Battery, Network & Call State Observers
-* **`BroadcastReceiver` (`ACTION_BATTERY_CHANGED`):** Emit `os_event` (`event_type: "battery"`, `metadata: {"level": pct, "charging": isCharging}`) only when level drops by ≥5% or crosses ≤15% or charging flips.
+### C. Calls, Alarms, Battery, Network & Emergency Observers
+* **`TelephonyCallback.CallStateListener` (API 31+) + `READ_CONTACTS`:** Emit `os_event` (`event_type: "call_state"`, `metadata: {"state": "idle"|"ringing"|"offhook"|"missed", "caller_name": name, "number": num}`).
+  * When backend sends `answer_call`: stop TTS immediately, then call `telecomManager.acceptRingingCall()` (`ANSWER_PHONE_CALLS`).
+  * When backend sends `reject_call`: call `telecomManager.endCall()` (API 28+).
+  * **`POST /insights/{id}/approve` = Answer / Stop Alarm / Callback / Send Reply**; **`POST /insights/{id}/dismiss` = Reject Call / Snooze Alarm / Dismiss** (backend runs `dismiss_action_type` automatically!).
+* **Alarms / Medication Reminders:** Emit `os_event` (`event_type: "alarm"`, `title: "BP Medicine"`); handle `stop_alarm` and `snooze_alarm`.
+* **System Controls:** Handle `set_system_setting` (`flashlight`, `volume`, `dnd`, `brightness`) natively without UI tapping.
+* **`BroadcastReceiver` (`ACTION_BATTERY_CHANGED`):** Emit `os_event` (`event_type: "battery"`, `metadata: {"level": pct, "charging": isCharging}`) only when level drops by ≥5%, crosses ≤15%, reaches 100%, or charging flips.
 * **`ConnectivityManager.NetworkCallback`:** Emit `os_event` (`event_type: "network"`, `metadata: {"connected": true/false, "transport": "wifi"|"cellular"|"none"}`).
-* **`TelephonyCallback.CallStateListener` (API 31+):** Emit `os_event` (`event_type: "call_state"`, `metadata: {"state": "idle"|"ringing"|"offhook"}`) so the backend automatically suppresses non-critical voice alerts during calls!
+* **Emergency / SOS Trigger:** Provide an accessible SOS button / triple-press trigger that emits `os_event` (`event_type: "emergency"`). Save `emergency_contact` in `PUT /preferences`.
 
 ### D. Register as System Assistant (`VoiceInteractionService` — Optional OS-Level Upgrade)
 * Declaring a minimal `VoiceInteractionService` lets users pick your app as **Settings → Default Apps → Digital Assistant app**, launching the Voice Orb from the hardware power-button hold / corner swipe.

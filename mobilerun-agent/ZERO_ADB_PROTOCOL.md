@@ -58,7 +58,7 @@ Push any Android OS signal in real time (notifications, calendar changes, calls,
 ```json
 {
   "type": "os_event",
-  "event_type": "notification | calendar_event | calendar_sync | call_state | sms | battery | network | location | foreground_app | alarm | device_state",
+  "event_type": "notification | calendar_event | calendar_sync | call_state | sms | battery | network | location | foreground_app | alarm | emergency | device_state",
   "source": "com.whatsapp",
   "title": "Mom",
   "body": "Are you free for dinner at 8?",
@@ -71,7 +71,9 @@ Push any Android OS signal in real time (notifications, calendar changes, calls,
 Examples of `metadata` by `event_type`:
 * **`calendar_sync`:** `{ "events": [ { "event_id": "1", "title": "Team Sync", "start_ts": 1798200000, "end_ts": 1798203600, "location": "Meet" } ] }`
 * **`battery`:** `{ "level": 12, "charging": false }`
-* **`call_state`:** `{ "state": "idle | ringing | offhook", "number": "[optional]" }`
+* **`call_state`:** `{ "state": "idle | ringing | offhook | missed", "caller_name": "Mom", "number": "+91..." }`
+* **`alarm`:** `{ "alarm_id": "a1" }` (with `title`: e.g. `"BP Medicine"` or `"Morning Alarm"`)
+* **`emergency`:** `{ "source": "sos_button | fall_detect" }`
 * **`network`:** `{ "connected": true, "transport": "wifi | cellular | none" }`
 * **`location`:** `{ "place": "home | office | transit", "lat": 25.5, "lng": 85.1 }`
 
@@ -99,6 +101,11 @@ Every command includes a `request_id` string that the phone echoes back in `scre
 | `open_uri` | `uri, package?` | `startActivity(Intent(ACTION_VIEW, Uri.parse(uri)))` |
 | `global_action` | `name: "back" \| "home" \| "recents"` | `performGlobalAction(...)` |
 | `reply_notification` | `notification_key, text` | Instant inline reply via cached `Notification.Action` + `RemoteInput` (0 UI taps!) |
+| `answer_call` | — | `TelecomManager.acceptRingingCall()` (requires `ANSWER_PHONE_CALLS`; stop TTS first!) |
+| `reject_call` | — | `TelecomManager.endCall()` (API 28+, requires `ANSWER_PHONE_CALLS`) |
+| `stop_alarm` | `alarm_id?` | Dismiss active alarm / medication alert |
+| `snooze_alarm` | `alarm_id?, minutes` | Snooze alarm for `minutes` (default 10) |
+| `set_system_setting` | `setting, value` | Toggle `flashlight`, `volume`, `dnd`, or `brightness` natively |
 | `sync_calendar` | — | Query `CalendarContract.Instances` for next 24h and send `os_event` (`calendar_sync`) |
 | `request_user_input` | `message` | Speak via TTS + show prompt for manual PIN/biometric entry |
 

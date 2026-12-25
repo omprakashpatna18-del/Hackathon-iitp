@@ -67,7 +67,27 @@ class AutonomyPolicy:
         prefs = context_snapshot.get("user_preferences") or {}
         device_state = context_snapshot.get("device_state") or {}
 
-        # 1. Hard scam & payment safety gates (never suppressed, never auto-executed)
+        # 1. Hard safety gates: scam, emergency, incoming call, and ringing alarm NEVER get suppressed
+        if event.event_type == "emergency":
+            insight.urgency = "critical"
+            insight.autonomy_level = "L3_gate"
+            insight.suppressed = False
+            insight.suppression_reason = ""
+            insight.suggested_action.risk_level = "high"
+            return insight
+
+        if event.event_type == "call_state" and str(event.metadata.get("state") or "").lower() == "ringing":
+            insight.urgency = "critical"
+            insight.suppressed = False
+            insight.suppression_reason = ""
+            return insight
+
+        if event.event_type == "alarm":
+            insight.urgency = "critical"
+            insight.suppressed = False
+            insight.suppression_reason = ""
+            return insight
+
         if insight.is_scam_warning or self.is_scam_text(combined):
             insight.is_scam_warning = True
             insight.urgency = "critical"

@@ -6,6 +6,7 @@ import datetime
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from typing import Any
@@ -28,6 +29,10 @@ IGNORED_SOURCES = {
     "com.samsung.android.app.routines",
 }
 
+_MED_REMINDER_RE = re.compile(
+    r"(?i)\b(medicine|medication|tablet|pill|dose|doctor|hospital|insulin|bp|sugar|dawai|goli)\b"
+)
+
 
 class _LLMInsightDraft(BaseModel):
     urgency: UrgencyLevel
@@ -40,7 +45,7 @@ class _LLMInsightDraft(BaseModel):
 
 
 class InsightEngine:
-    """Transforms raw OS signals into correlated, policy-checked ProactiveInsights."""
+    """Transforms all Android OS signals into correlated, policy-checked ProactiveInsights."""
 
     FALLBACK_MODELS = ("gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview")
 
@@ -81,26 +86,32 @@ class InsightEngine:
         ts = now_ts if now_ts is not None else time.time()
 
         # Pure state sync events update WorldState silently without bothering the user
-        if event.event_type in ("calendar_sync", "foreground_app", "location", "network", "device_state"):
+        if event.event_type in ("calendar_sync", "foreground_app", "location", "device_state"):
             return None
 
-        # Deduplicate noisy identical notifications/SMS within window
-        dedupe_key = f"{event.event_type}:{event.source}:{event.title}:{event.body}"
-        last_seen = self._recent_keys.get(dedupe_key)
-        if last_seen is not None and (ts - last_seen) < self.dedupe_window_s:
-            return None
-        self._recent_keys[dedupe_key] = ts
+        # Deduplicate noisy identical events within window (except urgent calls/alarms/emergency)
+        if event.event_type not in ("call_state", "alarm", "emergency"):
+            dedupe_key = f"{event.event_type}:{event.source}:{event.title}:{event.body}"
+            last_seen = self._recent_keys.get(dedupe_key)
+            if last_seen is not None and (ts - last_seen) < self.dedupe_window_s:
+                return None
+            self._recent_keys[dedupe_key] = ts
 
         context = self.store.build_context_snapshot(now=ts)
         prefs = context.get("user_preferences") or {}
         preferred_lang = prefs.get("language", "Hinglish")
+        is_en = preferred_lang.lower() == "english"
 
-        insight = self._deterministic_insight(event, context, preferred_lang)
-        if insight is None and self.use_llm and event.event_type in ("notification", "sms", "call_state", "alarm"):
-            insight = await self._llm_insight(event, context, preferred_lang)
+        insight = self._deterministic_insight(event, context, is_en=is_en)
+        if insight is None:
+            # Silent state changes that don't merit an alert (e.g., idle call, normal battery, Wi-Fi restored)
+            if event.event_type in ("battery", "network", "call_state"):
+                return None
+            if self.use_llm and event.event_type in ("notification", "sms"):
+                insight = await self._llm_insight(event, context, preferred_lang)
 
         if insight is None:
-            insight = self._fallback_insight(event, context, preferred_lang)
+            insight = self._fallback_insight(event, context, is_en=is_en)
 
         insight = self.policy.apply(insight, event, context, now_ts=ts)
         insight.spoken_brief = PIIGuard.redact(insight.spoken_brief)
@@ -111,12 +122,35 @@ class InsightEngine:
         self,
         event: OSEvent,
         context: dict[str, Any],
-        preferred_lang: str,
+        *,
+        is_en: bool,
     ) -> ProactiveInsight | None:
         combined = f"{event.title} {event.body}"
         prefs = context.get("user_preferences") or {}
 
-        # 1. Scam / phishing alert (highest safety priority)
+        # 1. Emergency / SOS alert
+        if event.event_type == "emergency":
+            contact = prefs.get("emergency_contact", "")
+            return ProactiveInsight(
+                insight_id=uuid.uuid4().hex[:12],
+                event_type="emergency",
+                urgency="critical",
+                autonomy_level="L3_gate",
+                spoken_brief=(
+                    "Emergency alert detected — say yes to call your emergency contact."
+                    if is_en
+                    else "Emergency alert mila hai — emergency contact ko call karne ke liye haan boliye."
+                ),
+                reason="Emergency/SOS OS event.",
+                suggested_action=SuggestedAction(
+                    action_type="trigger_sos",
+                    target=contact,
+                    payload="Call emergency contact and share location",
+                    risk_level="high",
+                ),
+            )
+
+        # 2. Scam / phishing SMS alert
         if self.policy.is_scam_text(combined):
             return ProactiveInsight(
                 insight_id=uuid.uuid4().hex[:12],
@@ -126,7 +160,7 @@ class InsightEngine:
                 spoken_brief=(
                     f"Warning: {event.title or 'This message'} looks suspicious — "
                     "do not share OTP, PIN, or click any link."
-                    if preferred_lang.lower() == "english"
+                    if is_en
                     else f"Savdhan: {event.title or 'yeh message'} suspicious lag raha hai — "
                     "OTP, PIN ya kisi link pe click mat karna."
                 ),
@@ -135,35 +169,166 @@ class InsightEngine:
                 suggested_action=SuggestedAction(action_type="none", risk_level="high"),
             )
 
-        # 2. Low battery proactive rule
-        if event.event_type == "battery":
-            level = int(event.metadata.get("level", 100))
-            charging = bool(event.metadata.get("charging", False))
-            if charging or level > 15:
-                return None
-            auto_saver = str(prefs.get("auto_power_saver", "on")).lower() == "on"
+        # 3. Call state: incoming ringing & missed calls
+        if event.event_type == "call_state":
+            state = str(event.metadata.get("state") or "").lower()
+            caller = str(event.metadata.get("caller_name") or event.title or "Someone").strip()
+            number = str(event.metadata.get("number") or "")
+            if state == "ringing":
+                return ProactiveInsight(
+                    insight_id=uuid.uuid4().hex[:12],
+                    event_type="call_state",
+                    urgency="critical",
+                    autonomy_level="L2_suggest",
+                    spoken_brief=(
+                        f"{caller} is calling — should I pick up or decline?"
+                        if is_en
+                        else f"{caller} call kar rahe hain — pickup kar du ya reject karu?"
+                    ),
+                    reason="Incoming call ringing.",
+                    suggested_action=SuggestedAction(
+                        action_type="answer_call",
+                        target=number,
+                        payload=caller,
+                        dismiss_action_type="reject_call",
+                        risk_level="medium",
+                    ),
+                )
+            if state == "missed":
+                return ProactiveInsight(
+                    insight_id=uuid.uuid4().hex[:12],
+                    event_type="call_state",
+                    urgency="actionable",
+                    autonomy_level="L2_suggest",
+                    spoken_brief=(
+                        f"You missed a call from {caller} — want me to call back?"
+                        if is_en
+                        else f"{caller} ka missed call aaya hai — wapas call karu?"
+                    ),
+                    reason="Missed call detected.",
+                    suggested_action=SuggestedAction(
+                        action_type="call_back",
+                        target=number,
+                        payload=caller,
+                        risk_level="medium",
+                    ),
+                )
+            return None
+
+        # 4. Alarm / Medication ringing
+        if event.event_type == "alarm":
+            label = event.title or event.body or "Alarm"
+            is_med = bool(_MED_REMINDER_RE.search(label))
             return ProactiveInsight(
                 insight_id=uuid.uuid4().hex[:12],
-                event_type="battery",
-                urgency="actionable",
-                autonomy_level="L1_auto" if auto_saver else "L2_suggest",
+                event_type="alarm",
+                urgency="critical",
+                autonomy_level="L2_suggest",
                 spoken_brief=(
-                    f"Battery is at {level}%. Turning on power saving mode."
-                    if auto_saver and preferred_lang.lower() == "english"
+                    (
+                        f"Reminder: time for {label} — say done to stop or snooze for 10 minutes."
+                        if is_med
+                        else f"Alarm ringing: {label} — say stop or snooze for 10 minutes."
+                    )
+                    if is_en
                     else (
-                        f"Bhai, battery sirf {level}% bachi hai — power saving mode on kar raha hoon."
-                        if auto_saver
-                        else f"Battery sirf {level}% bachi hai — power saving on kar du?"
+                        f"Yaad dilana: {label} ka time ho gaya hai — band karu ya 10 min baad yaad dilau?"
+                        if is_med
+                        else f"Alarm baj raha hai: {label} — stop karu ya 10 minute snooze kar du?"
                     )
                 ),
-                reason=f"Battery dropped to {level}% while unplugged.",
+                reason="Alarm or medication reminder active.",
                 suggested_action=SuggestedAction(
-                    action_type="enable_power_saver",
-                    target="com.android.settings",
-                    payload="Open Settings, navigate to Battery or Device care, and turn on Power saving mode.",
+                    action_type="stop_alarm",
+                    target=str(event.metadata.get("alarm_id") or ""),
+                    payload="10",
+                    dismiss_action_type="snooze_alarm",
                     risk_level="low",
                 ),
             )
+
+        # 5. Calendar reminder / medication event
+        if event.event_type == "calendar_event":
+            title = event.title or "Upcoming event"
+            location = str(event.metadata.get("location") or "")
+            is_med = bool(_MED_REMINDER_RE.search(f"{title} {event.body}"))
+            loc_note = f" at {location}" if location else ""
+            return ProactiveInsight(
+                insight_id=uuid.uuid4().hex[:12],
+                event_type="calendar_event",
+                urgency="critical" if is_med else "actionable",
+                autonomy_level="L2_suggest",
+                spoken_brief=(
+                    f"Upcoming: {title}{loc_note}."
+                    if is_en
+                    else f"Aane wala event: {title}{loc_note}."
+                ),
+                reason="Calendar event alert.",
+                suggested_action=SuggestedAction(action_type="none", risk_level="low"),
+            )
+
+        # 6. Battery rules (low <=15% unplugged, or fully charged 100%)
+        if event.event_type == "battery":
+            level = int(event.metadata.get("level", 100))
+            charging = bool(event.metadata.get("charging", False))
+            if not charging and level <= 15:
+                auto_saver = str(prefs.get("auto_power_saver", "on")).lower() == "on"
+                return ProactiveInsight(
+                    insight_id=uuid.uuid4().hex[:12],
+                    event_type="battery",
+                    urgency="actionable",
+                    autonomy_level="L1_auto" if auto_saver else "L2_suggest",
+                    spoken_brief=(
+                        f"Battery is at {level}%. Turning on power saving mode."
+                        if auto_saver and is_en
+                        else (
+                            f"Bhai, battery sirf {level}% bachi hai — power saving mode on kar raha hoon."
+                            if auto_saver
+                            else f"Battery sirf {level}% bachi hai — power saving on kar du?"
+                        )
+                    ),
+                    reason=f"Battery dropped to {level}% while unplugged.",
+                    suggested_action=SuggestedAction(
+                        action_type="enable_power_saver",
+                        target="com.android.settings",
+                        payload="Open Settings, navigate to Battery or Device care, and turn on Power saving mode.",
+                        risk_level="low",
+                    ),
+                )
+            if charging and level >= 100:
+                return ProactiveInsight(
+                    insight_id=uuid.uuid4().hex[:12],
+                    event_type="battery",
+                    urgency="digest",
+                    autonomy_level="L0_silent",
+                    spoken_brief=(
+                        "Battery is 100% charged — you can unplug the charger."
+                        if is_en
+                        else "Battery 100% charge ho gayi hai, charger hata sakte hain."
+                    ),
+                    reason="Battery fully charged.",
+                    suggested_action=SuggestedAction(action_type="none", risk_level="low"),
+                )
+            return None
+
+        # 7. Network lost alert
+        if event.event_type == "network":
+            connected = bool(event.metadata.get("connected", True))
+            if not connected:
+                return ProactiveInsight(
+                    insight_id=uuid.uuid4().hex[:12],
+                    event_type="network",
+                    urgency="actionable",
+                    autonomy_level="L2_suggest",
+                    spoken_brief=(
+                        "Internet connection lost — switching to offline mode until reconnected."
+                        if is_en
+                        else "Internet band ho gaya hai — connect hone tak offline mode me hoon."
+                    ),
+                    reason="Device lost network connectivity.",
+                    suggested_action=SuggestedAction(action_type="none", risk_level="low"),
+                )
+            return None
 
         return None
 
@@ -245,7 +410,8 @@ class InsightEngine:
         self,
         event: OSEvent,
         context: dict[str, Any],
-        preferred_lang: str,
+        *,
+        is_en: bool,
     ) -> ProactiveInsight:
         upcoming = context.get("upcoming_calendar") or []
         conflict_note = ""
@@ -269,7 +435,7 @@ class InsightEngine:
 
         sender = event.title or event.source
         brief = f"{sender}: {event.body}{conflict_note}" if event.body else f"Update from {sender}{conflict_note}"
-        if preferred_lang.lower() != "english" and conflict_note:
+        if not is_en and conflict_note:
             evt = upcoming[0]
             end_str = datetime.datetime.fromtimestamp(evt["end_ts"]).strftime("%H:%M")
             brief = f"{sender} ka message hai: {event.body} — dhyan rahe, '{evt['title']}' {end_str} baje tak hai."
@@ -277,7 +443,7 @@ class InsightEngine:
         return ProactiveInsight(
             insight_id=uuid.uuid4().hex[:12],
             event_type=event.event_type,
-            urgency="actionable" if (event.event_type in ("notification", "sms", "call_state", "alarm")) else "digest",
+            urgency="actionable" if (event.event_type in ("notification", "sms")) else "digest",
             autonomy_level="L3_gate" if is_pay else "L2_suggest",
             spoken_brief=brief,
             reason="Rule-based fallback insight.",
