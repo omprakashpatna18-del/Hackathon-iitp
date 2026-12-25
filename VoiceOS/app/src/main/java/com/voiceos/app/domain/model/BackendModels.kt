@@ -1,5 +1,6 @@
 package com.voiceos.app.domain.model
 
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -23,4 +24,17 @@ data class CommandReply(
 @Serializable
 data class CommandRequest(
     val utterance: String,
+)
+
+@Serializable
+data class AgentEvent(
+    val type: String,
+    val data: JsonObject = JsonObject(emptyMap()),
+)
+
+data class BackendNotification(
+    val id: String,
+    val appPackage: String,
+    val redactedSummary: String,
+    val receivedAtMillis: Long,
 )

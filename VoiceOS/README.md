@@ -2,8 +2,8 @@
 
 VoiceOS is an independent Kotlin/Jetpack Compose client for the Python backend in
 `../mobilerun-agent`. It uses the backend's real `/health`, `/command`, `/confirm`,
-and `/cancel` endpoints. The Phase 1 notifications screen is intentionally empty
-until the WebSocket feed is implemented; there are no simulated backend responses.
+`/cancel`, and `/ws/events` endpoints. The UI does not generate successful mock
+backend responses or sample notifications.
 
 ## Requirements
 
@@ -56,10 +56,19 @@ the `VOICEOS_API_TOKEN` environment variable before building the debug APK. The
 token is not stored in source control; debug APKs containing it should be treated
 as sensitive and must not be distributed. Release builds do not embed this token.
 
-## Phase 1 scope
+## Screens and security
 
-- Home checks live backend health, accepts typed or speech-recognized commands,
-  and displays actual backend replies.
-- Confirmation actions call the backend's confirmation/cancel endpoints.
-- Notification streaming and a credential vault are not implemented yet.
-- Microphone access is requested at runtime when speech input is used.
+- **Home:** live backend/device status, animated voice states, speech recognition,
+  text and quick-command entry, and spoken/displayed backend replies.
+- **Confirmation:** a 60-second countdown sheet appears for backend-pending actions.
+  Only explicit Confirm or Cancel taps call the backend; the countdown never acts.
+- **Notifications:** displays actual redacted `/ws/events` notifications, with a
+  reply-by-voice action. The feed stays empty until the backend sends an event.
+- **Security & Vault:** reports microphone, network, and event-stream status;
+  Android `FLAG_SECURE` blocks screenshots and recent-app previews. Credential
+  labels are stored locally and secret values are AES-GCM encrypted with an
+  Android Keystore key. Secrets remain masked unless explicitly revealed and are
+  hidden again when the screen loses focus.
+
+The backend API does not expose a live PII-redaction status field, so the app
+labels that protection as backend-managed instead of inventing a status.

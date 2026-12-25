@@ -2,73 +2,169 @@ package com.voiceos.app.ui.confirmation
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.voiceos.app.ui.VoiceOsUiState
+import com.voiceos.app.ui.components.VoiceCard
+import com.voiceos.app.ui.theme.VoiceDanger
+import com.voiceos.app.ui.theme.VoiceMuted
+import com.voiceos.app.ui.theme.VoiceWarning
+import kotlinx.coroutines.delay
 
+private const val CONFIRMATION_TTL_SECONDS = 60
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ConfirmationScreen(
+fun ConfirmationBottomSheet(
     state: VoiceOsUiState,
-    onRefresh: () -> Unit,
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    LaunchedEffect(Unit) {
-        onRefresh()
+    val pendingSince = state.pendingConfirmationSinceMillis ?: System.currentTimeMillis()
+    var remainingSeconds by remember(pendingSince) {
+        mutableIntStateOf(CONFIRMATION_TTL_SECONDS)
     }
 
-    val hasPendingConfirmation = state.health?.awaitingConfirmation == true
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+    LaunchedEffect(pendingSince) {
+        while (remainingSeconds > 0) {
+            val elapsed = ((System.currentTimeMillis() - pendingSince) / 1_000L).toInt()
+            remainingSeconds = (CONFIRMATION_TTL_SECONDS - elapsed).coerceIn(0, 60)
+            if (remainingSeconds > 0) delay(1_000)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
-        Text("Action confirmation", style = MaterialTheme.typography.headlineMedium)
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 22.dp, end = 22.dp, bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(
-                    if (hasPendingConfirmation) {
-                        "The backend reports a pending action."
-                    } else {
-                        "There is no pending confirmation reported by the backend."
-                    },
+                    "Review this action",
+                    style = MaterialTheme.typography.headlineMedium,
                 )
-                state.reply?.takeIf { it.isPayment }?.let {
-                    Text(
-                        "Payment-related action: complete any PIN or biometric step manually.",
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                Text(
+                    "Your agent is waiting for your explicit decision.",
+                    color = VoiceMuted,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+
+            VoiceCard {
+                Text(
+                    text = state.reply
+                        ?.takeIf { it.awaitingConfirmation }
+                        ?.spokenText
+                        ?.takeIf(String::isNotBlank)
+                        ?: "The backend requires confirmation before continuing.",
+                    modifier = Modifier.padding(18.dp),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+
+            if (state.reply?.isPayment == true) {
+                VoiceCard {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Warning,
+                            contentDescription = null,
+                            tint = VoiceWarning,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Payment safety check", color = VoiceWarning)
+                            Text(
+                                "Never share your UPI PIN or OTP. Complete any bank or biometric step yourself.",
+                                color = VoiceMuted,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
                 }
             }
-        }
-        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(
-            onClick = onConfirm,
-            enabled = hasPendingConfirmation && !state.isSubmitting,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("Confirm with backend")
-        }
-        OutlinedButton(
-            onClick = onCancel,
-            enabled = hasPendingConfirmation && !state.isSubmitting,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("Cancel with backend")
+
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Confirmation window", color = VoiceMuted)
+                    Text(
+                        if (remainingSeconds > 0) "${remainingSeconds}s remaining" else "Window elapsed",
+                        color = if (remainingSeconds > 0) VoiceWarning else VoiceDanger,
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { remainingSeconds / CONFIRMATION_TTL_SECONDS.toFloat() },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = VoiceWarning,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                )
+                Text(
+                    "This countdown starts when the app sees the pending action. The backend remains authoritative; this timer never confirms or cancels anything.",
+                    color = VoiceMuted,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+
+            if (state.error != null) {
+                Text(state.error, color = MaterialTheme.colorScheme.error)
+            }
+
+            Button(
+                onClick = onConfirm,
+                enabled = state.pendingConfirmation && !state.isSubmitting,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (state.isSubmitting) {
+                    CircularProgressIndicator()
+                } else {
+                    Text("Confirm action")
+                }
+            }
+            OutlinedButton(
+                onClick = onCancel,
+                enabled = state.pendingConfirmation && !state.isSubmitting,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Cancel action")
+            }
         }
     }
 }

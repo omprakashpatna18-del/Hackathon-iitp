@@ -34,7 +34,11 @@ class AndroidSpeechInput(
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
             )
         }
-        speechRecognizer.startListening(intent)
+        try {
+            speechRecognizer.startListening(intent)
+        } catch (_: IllegalStateException) {
+            onError("Speech input could not be started.")
+        }
     }
 
     fun destroy() {

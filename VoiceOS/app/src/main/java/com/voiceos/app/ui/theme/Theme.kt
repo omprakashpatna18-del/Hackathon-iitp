@@ -1,30 +1,29 @@
 package com.voiceos.app.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 
-private val LightColors = lightColorScheme(
-    primary = VoicePrimary,
-    onPrimary = VoiceOnPrimary,
-    secondary = VoiceSecondary,
+private val VoiceColorScheme = darkColorScheme(
+    primary = VoiceAccent,
+    onPrimary = VoiceBackground,
+    secondary = VoiceCyan,
+    onSecondary = VoiceBackground,
+    tertiary = VoiceBlue,
     background = VoiceBackground,
-)
-
-private val DarkColors = darkColorScheme(
-    primary = VoiceDarkPrimary,
-    background = VoiceDarkBackground,
+    onBackground = VoiceText,
+    surface = VoiceSurface,
+    onSurface = VoiceText,
+    surfaceVariant = VoiceSurfaceRaised,
+    onSurfaceVariant = VoiceMuted,
+    outline = VoiceOutline,
+    error = VoiceDanger,
 )
 
 @Composable
-fun VoiceOSTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    content: @Composable () -> Unit,
-) {
+fun VoiceOSTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
+        colorScheme = VoiceColorScheme,
         typography = VoiceTypography,
         content = content,
     )
