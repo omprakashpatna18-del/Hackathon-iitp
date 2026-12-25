@@ -269,6 +269,7 @@ class VoiceOsForegroundService : Service() {
                         )
                     }
                     Session.vm?.showConfirmation(spoken, isPay)
+                    OverlayBubbleService.showPopup(this, autoListen = false)
                     voice.speak(spoken, prefs.language)
                 }
                 "proactive_insight" -> {
@@ -296,15 +297,12 @@ class VoiceOsForegroundService : Service() {
                     AppState.update { it.copy(statusWord = word, statusDetail = detail) }
                     val now = System.currentTimeMillis()
                     val normalized = word.lowercase()
-                    // Only speak important milestone transitions — never spam repetitive 1-word logs.
-                    val importantWords = setOf(
-                        "paused", "resuming", "stopped", "confirming", "comparing", "failed", "error"
-                    )
+                    val skipWords = setOf("idle", "done")
                     if (
-                        normalized in importantWords &&
+                        normalized !in skipWords &&
                         !AppState.snapshot.value.awaitingConfirmation &&
                         normalized != lastSpokenPulseWord &&
-                        (now - lastSpokenPulseMs) >= 15_000L
+                        (now - lastSpokenPulseMs) >= 6_000L
                     ) {
                         lastSpokenPulseMs = now
                         lastSpokenPulseWord = normalized
@@ -398,6 +396,7 @@ class VoiceOsForegroundService : Service() {
                     )
                 }
                 Session.vm?.showConfirmation(msg, true)
+                OverlayBubbleService.showPopup(this, autoListen = false)
                 voice.speak(msg, prefs.language)
                 true to null
             }

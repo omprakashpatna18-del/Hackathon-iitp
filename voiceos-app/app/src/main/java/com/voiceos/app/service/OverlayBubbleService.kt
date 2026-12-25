@@ -100,6 +100,7 @@ class OverlayBubbleService : Service(), LifecycleOwner, SavedStateRegistryOwner 
         private const val CHANNEL_ID = "voiceos_overlay_channel"
         private const val NOTIF_ID = 102
         const val ACTION_EXPAND = "com.voiceos.app.OVERLAY_EXPAND"
+        const val EXTRA_AUTO_LISTEN = "com.voiceos.app.EXTRA_AUTO_LISTEN"
 
         private var expandedState by mutableStateOf(false)
 
@@ -108,10 +109,13 @@ class OverlayBubbleService : Service(), LifecycleOwner, SavedStateRegistryOwner 
             ContextCompat.startForegroundService(context, Intent(context, OverlayBubbleService::class.java))
         }
 
-        fun showPopup(context: Context) {
+        fun showPopup(context: Context, autoListen: Boolean = true) {
             if (!Settings.canDrawOverlays(context)) return
             expandedState = true
-            val intent = Intent(context, OverlayBubbleService::class.java).apply { action = ACTION_EXPAND }
+            val intent = Intent(context, OverlayBubbleService::class.java).apply {
+                action = ACTION_EXPAND
+                putExtra(EXTRA_AUTO_LISTEN, autoListen)
+            }
             ContextCompat.startForegroundService(context, intent)
         }
 
@@ -217,6 +221,34 @@ class OverlayBubbleService : Service(), LifecycleOwner, SavedStateRegistryOwner 
                             awaitingConfirmation = snap.awaitingConfirmation,
                             isPayment = snap.isPaymentConfirmation,
                             onSpeak = { voice.startListening(prefs.language) },
+                            onConfirm = {
+                                scope.launch {
+                                    api.confirmAction().onSuccess { res ->
+                                        AppState.update {
+                                            it.copy(
+                                                awaitingConfirmation = false,
+                                                lastSpokenText = res.spoken_text,
+                                                orbState = OrbState.IDLE
+                                            )
+                                        }
+                                        expandedState = false
+                                    }
+                                }
+                            },
+                            onCancel = {
+                                scope.launch {
+                                    api.cancelAction().onSuccess { res ->
+                                        AppState.update {
+                                            it.copy(
+                                                awaitingConfirmation = false,
+                                                lastSpokenText = res.spoken_text,
+                                                orbState = OrbState.IDLE
+                                            )
+                                        }
+                                        expandedState = false
+                                    }
+                                }
+                            },
                             onCollapse = { expandedState = false }
                         )
                     } else {
@@ -265,7 +297,8 @@ class OverlayBubbleService : Service(), LifecycleOwner, SavedStateRegistryOwner 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_EXPAND) {
             expandedState = true
-            voice.startListening(prefs.language)
+            val autoListen = intent.getBooleanExtra(EXTRA_AUTO_LISTEN, true)
+            if (autoListen) voice.startListening(prefs.language)
         }
         return START_STICKY
     }
@@ -330,6 +363,8 @@ private fun AirPodsPopupCard(
     awaitingConfirmation: Boolean,
     isPayment: Boolean,
     onSpeak: () -> Unit,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
     onCollapse: () -> Unit
 ) {
     val glow = remember { Animatable(1f) }
@@ -414,12 +449,28 @@ private fun AirPodsPopupCard(
         Spacer(Modifier.height(16.dp))
 
         if (awaitingConfirmation) {
-            Text(
-                "Open Voice OS chat to confirm this action.",
-                color = Color(0xFFB9B7CF),
-                fontSize = 13.sp,
-                lineHeight = 18.sp
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onCancel,
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Text("Cancel", color = Color(0xFFFCA5A5), fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = onConfirm,
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isPayment) Color(0xFFF59E0B) else Color(0xFF22C55E)
+                    )
+                ) {
+                    Text("Confirm", color = Color.White, fontWeight = FontWeight.SemiBold)
+                }
+            }
         } else {
             Button(
                 onClick = onSpeak,

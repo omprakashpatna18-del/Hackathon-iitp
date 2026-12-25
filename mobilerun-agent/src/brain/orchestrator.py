@@ -151,14 +151,23 @@ class VoiceOSOrchestrator:
                     self.context_store.update_task_entry(prev_id, "paused", "Paused for priority task")
                 self._paused_tasks.append({"task_id": prev_id, "utterance": prev_utt})
                 await self._emit_status("Paused", prev_utt)
+                await self._emit_plan_overall("paused")
                 return OrchestratorReply(spoken_text=f"Paused '{prev_utt}'.")
             if prev_id and self.context_store is not None:
                 self.context_store.update_task_entry(prev_id, "cancelled", "Stopped by user")
             await self._emit_status("Stopped", prev_utt or "")
+            await self._emit_plan_overall("cancelled")
             return OrchestratorReply(spoken_text="Okay, stopped the task.")
         self.guardrails.clear()
         await self._emit_status("Idle", "")
+        await self._emit_plan_overall("cancelled")
         return OrchestratorReply(spoken_text="Nothing is running right now.")
+
+    async def _emit_plan_overall(self, overall: str) -> None:
+        if self._current_plan is not None:
+            updated = dict(self._current_plan)
+            updated["overall"] = overall
+            await self._emit_plan(updated)
 
     async def handle_utterance(self, utterance: str) -> OrchestratorReply:
         """Process a voice command with wake-word interruption, task preemption, and resume prompts."""
@@ -331,6 +340,7 @@ class VoiceOSOrchestrator:
         spoken = await self.compiler.summarize_for_voice(
             pending.original_utterance, pending.user_language, outcomes
         )
+        await self._emit_plan_overall("success")
         return OrchestratorReply(
             spoken_text=PIIGuard.redact(spoken),
             awaiting_confirmation=False,
@@ -341,6 +351,12 @@ class VoiceOSOrchestrator:
     def cancel_pending(self) -> OrchestratorReply:
         """Abort the staged high-risk action."""
         self.guardrails.clear()
+        if self._current_plan is not None:
+            updated = dict(self._current_plan)
+            updated["overall"] = "cancelled"
+            self._current_plan = updated
+            if self.on_plan is not None:
+                asyncio.create_task(self._emit_plan(updated))
         return OrchestratorReply(spoken_text="Okay, cancelled.", awaiting_confirmation=False)
 
     async def _execute_subtasks(

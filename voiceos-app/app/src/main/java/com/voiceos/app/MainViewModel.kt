@@ -257,7 +257,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()?.let(::send)
                 }
-                override fun onError(error: Int) { orb = Orb.IDLE; say("Didn't catch that. Try again.") }
+                override fun onError(error: Int) {
+                    orb = Orb.IDLE
+                    val reason = when (error) {
+                        SpeechRecognizer.ERROR_AUDIO -> "mic audio error"
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "mic permission missing"
+                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "network issue"
+                        SpeechRecognizer.ERROR_NO_MATCH -> "no speech detected"
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "mic busy, wait a second"
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "timed out listening"
+                        else -> "error $error"
+                    }
+                    say("Mic: $reason. Tap again to speak.")
+                }
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}

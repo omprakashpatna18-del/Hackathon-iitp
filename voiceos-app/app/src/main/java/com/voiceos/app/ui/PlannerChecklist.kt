@@ -71,13 +71,15 @@ fun AntigravityPlannerCard(
     modifier: Modifier = Modifier
 ) {
     val isSuccess = plan.overall == "success"
+    val isStopped = plan.overall in setOf("success", "cancelled", "failed", "paused", "awaiting_confirmation")
+    val isRunning = !isStopped
     val activeStep = plan.steps.firstOrNull { it.status == "in_progress" }
     val doneCount = plan.steps.count { it.status == "done" }
     val total = plan.steps.size
 
     var elapsedSeconds by remember(plan.task_id) { mutableIntStateOf(0) }
-    LaunchedEffect(plan.task_id, isSuccess) {
-        while (!isSuccess) {
+    LaunchedEffect(plan.task_id, isRunning) {
+        while (isRunning) {
             delay(1000L)
             elapsedSeconds++
         }
@@ -155,16 +157,20 @@ fun AntigravityPlannerCard(
         Spacer(Modifier.height(6.dp))
 
         // Subtle Antigravity footer line below the card
+        val canDismiss = isStopped
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(enabled = isSuccess) { onDismiss() }
+                .clickable(enabled = canDismiss) { onDismiss() }
                 .padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val footerText = when {
                 isSuccess -> "Done · $doneCount/$total steps · ${elapsedSeconds}s · tap to dismiss"
-                plan.overall == "awaiting_confirmation" -> "Waiting for your confirmation · ${elapsedSeconds}s"
+                plan.overall == "cancelled" -> "Stopped · tap to dismiss"
+                plan.overall == "failed" -> "Failed · tap to dismiss"
+                plan.overall == "paused" -> "Paused · tap to dismiss"
+                plan.overall == "awaiting_confirmation" -> "Waiting for confirmation · tap to dismiss"
                 activeStep != null -> "${activeStep.title}  ${elapsedSeconds}s"
                 else -> "Planning · ${elapsedSeconds}s"
             }

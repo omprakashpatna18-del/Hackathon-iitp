@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from src.brain.intent_compiler import SubTaskPlan
 
-CONFIRMATION_TTL_S = 60.0
+CONFIRMATION_TTL_S = 180.0
 
 PAYMENT_PACKAGES = {
     "com.google.android.apps.nbu.paisa.user",  # Google Pay

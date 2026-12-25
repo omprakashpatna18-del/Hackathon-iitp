@@ -2,6 +2,7 @@ package com.voiceos.app.data
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -26,13 +27,20 @@ class VoiceController(
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var activeLocaleTag = ""
 
     init {
         if (enableSpeech) tts = TextToSpeech(context.applicationContext) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
             if (ttsReady) {
-                selectBestIndianVoice(Locale("en", "IN"))
-                tts?.setSpeechRate(0.94f)
+                tts?.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                applyIndianVoice(Locale("en", "IN"))
+                tts?.setSpeechRate(0.95f)
                 tts?.setPitch(1.0f)
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
@@ -50,29 +58,31 @@ class VoiceController(
         }
     }
 
-    private fun selectBestIndianVoice(targetLocale: Locale) {
+    private fun applyIndianVoice(targetLocale: Locale) {
         val engine = tts ?: return
-        val langPrefix = targetLocale.language.lowercase()
+        val tag = "${targetLocale.language}-${targetLocale.country}"
+        if (tag == activeLocaleTag) return
+        val langResult = runCatching { engine.setLanguage(targetLocale) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+        if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+            runCatching { engine.setLanguage(Locale("en", "IN")) }
+        }
+        // Try picking a local Indian voice only once per language change so we never drop utterances on Samsung One UI.
         val voices = runCatching { engine.voices?.toList().orEmpty() }.getOrDefault(emptyList())
-        val indianMatches = voices.filter { v ->
-            val loc = v.locale ?: return@filter false
-            loc.language.equals(langPrefix, ignoreCase = true) &&
-                loc.country.equals("IN", ignoreCase = true)
-        }
-        val preferred = indianMatches.maxByOrNull { v ->
-            var score = v.quality
-            val name = v.name.lowercase()
-            if (!v.isNetworkConnectionRequired) score += 200
-            if (name.contains("neural") || name.contains("wavenet")) score += 300
-            if (name.contains("-in-x-")) score += 100
-            if (name.contains("female") || name.contains("end") || name.contains("ena") || name.contains("hin")) score += 20
-            score
-        }
+        val preferred = voices
+            .filter { v ->
+                val loc = v.locale ?: return@filter false
+                !v.isNetworkConnectionRequired &&
+                    loc.language.equals(targetLocale.language, ignoreCase = true) &&
+                    loc.country.equals("IN", ignoreCase = true)
+            }
+            .maxByOrNull { it.quality }
         if (preferred != null) {
-            runCatching { engine.voice = preferred }
-        } else {
-            engine.language = targetLocale
+            val res = runCatching { engine.setVoice(preferred) }.getOrDefault(TextToSpeech.ERROR)
+            if (res == TextToSpeech.ERROR) {
+                runCatching { engine.setLanguage(targetLocale) }
+            }
         }
+        activeLocaleTag = tag
     }
 
     fun startListening(languageName: String = "Hinglish") {
@@ -137,16 +147,14 @@ class VoiceController(
         if (!enableSpeech || !ttsReady || text.isBlank()) return
         mainHandler.post {
             val locale = when (languageName.lowercase()) {
-                "hindi" -> Locale("hi", "IN")
-                "marathi" -> Locale("mr", "IN")
-                "tamil" -> Locale("ta", "IN")
-                "telugu" -> Locale("te", "IN")
-                "bengali" -> Locale("bn", "IN")
+                "hindi", "hi-in" -> Locale("hi", "IN")
+                "marathi", "mr-in" -> Locale("mr", "IN")
+                "tamil", "ta-in" -> Locale("ta", "IN")
+                "telugu", "te-in" -> Locale("te", "IN")
+                "bengali", "bn-in" -> Locale("bn", "IN")
                 else -> Locale("en", "IN")
             }
-            selectBestIndianVoice(locale)
-            tts?.setSpeechRate(0.94f)
-            tts?.setPitch(1.0f)
+            applyIndianVoice(locale)
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
         }
     }
