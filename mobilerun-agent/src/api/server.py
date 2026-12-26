@@ -179,7 +179,7 @@ async def lifespan(_: FastAPI):
         await event_bus.stop()
 
 
-app = FastAPI(title="Mobilerun Voice OS API", version="0.3.0", lifespan=lifespan)
+app = FastAPI(title="TrioAgent API", version="0.3.0", lifespan=lifespan)
 
 _cors_raw = os.getenv("CORS_ORIGINS", "*").strip()
 _cors_origins = [o.strip() for o in _cors_raw.split(",") if o.strip()] or ["*"]

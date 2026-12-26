@@ -260,7 +260,7 @@ fun VoiceOsApp(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("Voice OS", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                            Text("TrioAgent", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                             Text("Your phone, hands-free", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
                         }
                         Glass(radius = 50.dp) {
@@ -499,7 +499,7 @@ private fun VoiceHomeScreen(
                     onValueChange = { typed = it },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
-                    placeholder = { Text(if (snap.orbState == OrbState.LISTENING) "Listening…" else "Message Voice OS") },
+                    placeholder = { Text(if (snap.orbState == OrbState.LISTENING) "Listening…" else "Message TrioAgent") },
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = Color.Transparent,
                         unfocusedContainerColor = Color.Transparent,
@@ -559,7 +559,7 @@ private fun ChatBubble(msg: ChatMsg) {
             )
         } else {
             Text(
-                "Voice OS",
+                "TrioAgent",
                 Modifier.padding(start = 6.dp, bottom = 4.dp),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary
@@ -685,7 +685,7 @@ private fun ContextScreen(snap: VoiceUiSnapshot, onClearMemory: () -> Unit) {
             } else {
                 snap.memoryTurns.forEach { turn ->
                     Text(
-                        "${if (turn.mine) "You" else "Voice OS"}: ${turn.text}",
+                        "${if (turn.mine) "You" else "TrioAgent"}: ${turn.text}",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -724,7 +724,7 @@ private fun SettingsScreen(prefs: AppPreferences, api: VoiceOsApiClient, context
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp), Arrangement.spacedBy(14.dp)) {
         GlassSection(Icons.Rounded.PhoneAndroid, "Phone control") {
-            Text("Lets Voice OS read the screen, tap, type, receive notifications, and show the floating bubble.")
+            Text("Lets TrioAgent read the screen, tap, type, receive notifications, and show the floating bubble.")
             Button({ context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, Modifier.fillMaxWidth()) { Text("Enable accessibility") }
             Button({ context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }, Modifier.fillMaxWidth()) { Text("Allow notification access") }
             Button({ context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))) }, Modifier.fillMaxWidth()) { Text("Allow AirPods floating bubble") }

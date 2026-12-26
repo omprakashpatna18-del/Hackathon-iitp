@@ -1,11 +1,11 @@
-# Phone OS for Voice — PPT Slide Deck Outline
+# TrioAgent — PPT Slide Deck Outline
 
 > **Format:** 12 slides, chronological pitch order (Problem Statement → Solution → Build Journey → Live Proof → Future Roadmap). Ready to copy directly into PowerPoint, Google Slides, or Canva.
 
 ---
 
 ## Slide 1 — Title Slide
-**Phone OS for Voice**
+**TrioAgent**
 *An AI Accessibility Layer for Every Android App*
 
 * Turning any Android phone into a calm, private, multilingual voice companion
@@ -42,7 +42,7 @@
 
 ---
 
-## Slide 4 — Our Solution: Phone OS for Voice
+## Slide 4 — Our Solution: TrioAgent
 **One Voice Interface Over Every App You Already Own**
 
 * **Zero App-Name Prompting:** Auto-discovers installed apps (`AppRegistry`) and chooses the right one automatically

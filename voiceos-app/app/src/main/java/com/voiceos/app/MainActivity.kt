@@ -115,7 +115,7 @@ private fun TopBar(vm: MainViewModel) {
             Icon(Icons.Rounded.GraphicEq, null, tint = Color.White, modifier = Modifier.size(24.dp))
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text("Voice OS", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+            Text("TrioAgent", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
             Text(greeting, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Glass(radius = 50.dp) {

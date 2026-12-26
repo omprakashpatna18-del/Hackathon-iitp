@@ -1,8 +1,8 @@
-# Phone OS for Voice
+# TrioAgent
 
 An **AI Accessibility Layer for Android** that turns any phone into a hands-free, voice-first assistant — designed for elderly, less tech-savvy, and specially-abled users.
 
-Users speak naturally in **Hindi, Hinglish, regional dialects, or English**, and **Voice OS** understands intent, chats normally or automates apps **wirelessly with Zero ADB**, keeps speaking back in natural **Gemini Neural Voice**, and always pauses safely before payments, PIN pads, or high-risk actions.
+Users speak naturally in **Hindi, Hinglish, regional dialects, or English**, and **TrioAgent** understands intent, chats normally or automates apps **wirelessly with Zero ADB**, keeps speaking back in natural **Gemini Neural Voice**, and always pauses safely before payments, PIN pads, or high-risk actions.
 
 ---
 
@@ -13,7 +13,7 @@ flowchart LR
     U["User (Voice / Hindi / Hinglish / English)"] <--> GL["Gemini Live Wireless\n(scripts/gemini_live_wireless.py)"]
     GL <-->|"/command, /confirm, /cancel\n/interrupt, /queue, /screen"| API["FastAPI Backend\n(mobilerun-agent, :8000)"]
     API <-->|"Gemini 2.5 Flash\nIntent + Adaptive Vision"| AI["Gemini API"]
-    API <-->|"/tts (24kHz WAV)\nGemini Neural TTS"| APP["VoiceOS Android App\n(voiceos-app)"]
+    API <-->|"/tts (24kHz WAV)\nGemini Neural TTS"| APP["TrioAgent Android App\n(voiceos-app)"]
     API <-->|"WS /ws/device\n(Zero-ADB Control & Screens)"| APP
     API <-->|"WS /ws/events & SSE\n(Insights & Status)"| APP
     API -->|"ADB Fallback\n(mobilerun + portal)"| PHONE["Android Phone"]
@@ -113,9 +113,9 @@ Download the latest built APK directly on your phone (or via `adb`):
   adb shell monkey -p com.voiceos.app -c android.intent.category.LAUNCHER 1
   ```
 
-Enable these permissions inside **Voice OS → Settings → Device setup**:
-1. **Accessibility** (`Phone OS Voice Control`)
-2. **Notification access** (`Phone OS Notification Bridge`)
+Enable these permissions inside **TrioAgent → Settings → Device setup**:
+1. **Accessibility** (`TrioAgent Control`)
+2. **Notification access** (`TrioAgent Notification Bridge`)
 3. **Display over other apps** (floating bubble)
 4. **Microphone**
 5. **Battery:** Unrestricted
@@ -183,7 +183,7 @@ Then speak naturally into your mic/earbuds:
 
 ## Known Android Platform Limitations
 
-- **`FLAG_SECURE` screens** (UPI/bank PIN pads, password fields) cannot be automated or captured — Voice OS pauses and asks the user to complete them manually.
+- **`FLAG_SECURE` screens** (UPI/bank PIN pads, password fields) cannot be automated or captured — TrioAgent pauses and asks the user to complete them manually.
 - **Lockscreen & CAPTCHAs:** Automation cannot unlock the device or solve CAPTCHAs. Increase **Screen timeout** during demos so the phone doesn't lock mid-task.
 - **Always-on screen-off hotword:** Android restricts third-party apps from hardware DSP wake-word listening when the screen is off without a dedicated offline engine (e.g., Picovoice Porcupine / openWakeWord).
 

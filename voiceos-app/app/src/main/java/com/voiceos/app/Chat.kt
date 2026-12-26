@@ -112,7 +112,7 @@ private fun Composer(vm: MainViewModel, thinking: Boolean, speak: () -> Unit) {
     Glass(Modifier.fillMaxWidth().padding(bottom = 4.dp), 30.dp, solid = true) {
         Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
             TextField(typed, { typed = it }, Modifier.weight(1f), singleLine = true,
-                placeholder = { Text(if (vm.orb == Orb.LISTENING) "Listening…" else "Message Voice OS") },
+                placeholder = { Text(if (vm.orb == Orb.LISTENING) "Listening…" else "Message TrioAgent") },
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
@@ -135,7 +135,7 @@ fun Bubble(msg: Msg, onConfirmation: (Boolean) -> Unit = {}) {
             Text(msg.text, Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(20.dp, 20.dp, 4.dp, 20.dp))
                 .background(Accent).padding(16.dp, 11.dp), color = Color.White)
         } else {
-            Text("Voice OS", Modifier.padding(start = 6.dp, bottom = 6.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            Text("TrioAgent", Modifier.padding(start = 6.dp, bottom = 6.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             Glass(Modifier.widthIn(max = 340.dp).fillMaxWidth(), 20.dp) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (msg.requiresConfirmation) {
@@ -199,7 +199,7 @@ fun Thinking() {
                 CircularProgressIndicator(Modifier.size(34.dp), strokeWidth = 2.dp)
                 Icon(Icons.Rounded.Psychology, null, Modifier.size(22.dp))
             }
-            Text("  Voice OS is thinking…  ")
+            Text("  TrioAgent is thinking…  ")
         }
     }
 }

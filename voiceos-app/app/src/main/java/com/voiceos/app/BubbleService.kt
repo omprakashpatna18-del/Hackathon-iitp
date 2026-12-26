@@ -79,7 +79,7 @@ class BubbleService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel("bubble", "Floating bubble", NotificationManager.IMPORTANCE_LOW))
         val notification = Notification.Builder(this, "bubble")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Voice OS is minimized").build()
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("TrioAgent is minimized").build()
         if (Build.VERSION.SDK_INT >= 34)
             startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, notification)
@@ -159,7 +159,7 @@ class BubbleService : Service() {
         params.x = x
         params.y = y
 
-        val title = label("Voice OS", ink).also { status = it }
+        val title = label("TrioAgent", ink).also { status = it }
         if (!open) {
             panel.orientation = LinearLayout.HORIZONTAL
             panel.background = GradientDrawable().apply {
@@ -178,7 +178,7 @@ class BubbleService : Service() {
                 ).apply { shape = GradientDrawable.OVAL }
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 setPadding(dp(12), dp(12), dp(12), dp(12))
-                contentDescription = "Voice OS microphone"
+                contentDescription = "TrioAgent microphone"
             }
             panel.addView(mic, LinearLayout.LayoutParams(dp(48), dp(48)))
 
@@ -190,7 +190,7 @@ class BubbleService : Service() {
             statusIcon = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 imageTintList = android.content.res.ColorStateList.valueOf(0xFFB9A7FF.toInt())
-                contentDescription = "Voice OS status"
+                contentDescription = "TrioAgent status"
             }
             panel.addView(statusIcon, LinearLayout.LayoutParams(dp(24), dp(48)))
             drag(title, panel, params) { show(true) }
@@ -199,7 +199,7 @@ class BubbleService : Service() {
             statusIcon = null
             val bar = LinearLayout(this).apply { setPadding(dp(4), 0, dp(4), 0) }
             val size = LinearLayout.LayoutParams(dp(44), dp(48))
-            title.text = "Voice OS"
+            title.text = "TrioAgent"
             title.gravity = Gravity.CENTER_VERTICAL
             title.textSize = 15f
             bar.addView(icon(R.drawable.ic_full, ink) { maximize() }, size)
@@ -237,11 +237,11 @@ class BubbleService : Service() {
     private fun update() {
         val vm = Session.vm ?: return
         val (image, text) = when {
-            expanded -> 0 to "Voice OS"
+            expanded -> 0 to "TrioAgent"
             vm.orb == Orb.THINKING -> R.drawable.ic_thinking to "Working"
             vm.orb == Orb.SPEAKING -> R.drawable.ic_volume to "Speaking"
             vm.orb == Orb.LISTENING -> R.drawable.ic_mic to "Listening"
-            else -> R.drawable.ic_mic to "Voice OS"
+            else -> R.drawable.ic_mic to "TrioAgent"
         }
         val view = status ?: return
         if (view.text.toString() != text) view.text = text

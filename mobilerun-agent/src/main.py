@@ -1,4 +1,4 @@
-"""Entrypoint for Mobilerun Voice OS (voice loop, FastAPI backend, or interactive CLI)."""
+"""Entrypoint for TrioAgent (voice loop, FastAPI backend, or interactive CLI)."""
 
 import argparse
 import asyncio
@@ -38,7 +38,7 @@ async def run_voice_mode() -> None:
 async def run_cli_mode() -> None:
     orchestrator = VoiceOSOrchestrator()
     await orchestrator.initialize()
-    print("Voice OS CLI ready. Type a command (or 'confirm', 'cancel', 'quit'):")
+    print("TrioAgent CLI ready. Type a command (or 'confirm', 'cancel', 'quit'):")
 
     while True:
         text = input("\nYou > ").strip()
@@ -63,7 +63,7 @@ def main() -> None:
     if os.getenv("GEMINI_API_KEY"):
         os.environ.pop("GOOGLE_API_KEY", None)
 
-    parser = argparse.ArgumentParser(description="Mobilerun Voice OS")
+    parser = argparse.ArgumentParser(description="TrioAgent")
     parser.add_argument(
         "--mode",
         choices=["voice", "api", "cli"],

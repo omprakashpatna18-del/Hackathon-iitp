@@ -1,4 +1,4 @@
-name: Build VoiceOS Android APK
+name: Build TrioAgent Android APK
 
 on:
   push:
@@ -39,7 +39,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VoiceOS-debug-apk
+          name: TrioAgent-debug-apk
           path: voiceos-app/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
 
@@ -47,6 +47,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: VoiceOS Latest Debug APK
+          name: TrioAgent Latest Debug APK
           make_latest: "true"
           files: voiceos-app/app/build/outputs/apk/debug/app-debug.apk

@@ -15,7 +15,7 @@ from src.voice.audio_io import AudioStreamIO
 logger = logging.getLogger(__name__)
 
 LIVE_SYSTEM_INSTRUCTION = (
-    "You are Phone OS for Voice, a calm, natural hands-free Android assistant like Gemini Live. "
+    "You are TrioAgent, a calm, natural hands-free Android assistant like Gemini Live. "
     "The user may speak in Hindi, Hinglish, regional dialects, or English. "
     "Always reply concisely in 1-2 short spoken sentences in the user's same language. "
     "NEVER read raw logs, step numbers, or verbose UI text aloud. "
@@ -175,7 +175,7 @@ class GeminiLiveVoiceSession:
                         logger.info("[You]: %s", in_tx.text)
                     out_tx = getattr(server_content, "output_transcription", None)
                     if out_tx and getattr(out_tx, "text", None):
-                        logger.info("[Voice OS]: %s", out_tx.text)
+                        logger.info("[TrioAgent]: %s", out_tx.text)
                     if getattr(server_content, "interrupted", False):
                         logger.info("[Interrupted by user]")
                         audio.flush_output()

@@ -119,7 +119,7 @@ class VoiceOsForegroundService : Service() {
         )
 
         createNotificationChannel()
-        startForeground(NOTIF_ID, buildNotification("Voice OS is active"))
+        startForeground(NOTIF_ID, buildNotification("TrioAgent is active"))
 
         connectDeviceWebSocket()
         connectEventsWebSocket()
@@ -599,7 +599,7 @@ class VoiceOsForegroundService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Phone OS Voice Bridge",
+                "TrioAgent Bridge",
                 NotificationManager.IMPORTANCE_LOW
             )
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
@@ -614,7 +614,7 @@ class VoiceOsForegroundService : Service() {
             PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Phone OS Voice")
+            .setContentTitle("TrioAgent")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(pi)

@@ -400,7 +400,7 @@ async def main() -> None:
                                         logger.info("[You]: %s", in_tx.text)
                                     out_tx = getattr(sc, "output_transcription", None)
                                     if out_tx and getattr(out_tx, "text", None):
-                                        logger.info("[Voice OS]: %s", out_tx.text)
+                                        logger.info("[TrioAgent]: %s", out_tx.text)
                                     if getattr(sc, "interrupted", False):
                                         audio.flush_output()
                                         continue

@@ -106,7 +106,7 @@ fun PhoneContext(vm: MainViewModel) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text("Your phone", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Text("A useful snapshot of what Voice OS can see.", style = MaterialTheme.typography.bodyLarge,
+                Text("A useful snapshot of what TrioAgent can see.", style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Security, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
@@ -134,7 +134,7 @@ fun PhoneContext(vm: MainViewModel) {
                         } else {
                             Icon(Icons.Rounded.CloudOff, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
                             Text("Phone context is unavailable", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            Text(vm.contextError ?: "Check that your Voice OS connection is active, then try again.",
+                            Text(vm.contextError ?: "Check that your TrioAgent connection is active, then try again.",
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             OutlinedButton(onClick = { vm.loadContext(force = true) }) { Text("Try again") }
                         }

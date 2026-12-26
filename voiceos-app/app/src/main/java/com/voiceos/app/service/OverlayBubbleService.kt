@@ -281,13 +281,13 @@ class OverlayBubbleService : Service(), LifecycleOwner, SavedStateRegistryOwner 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Voice OS Overlay", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL_ID, "TrioAgent Overlay", NotificationManager.IMPORTANCE_LOW)
             )
         }
     }
 
     private fun buildNotification(): Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-        .setContentTitle("Phone OS Voice Bubble")
+        .setContentTitle("TrioAgent Bubble")
         .setContentText("Floating assistant ready over any app")
         .setSmallIcon(android.R.drawable.ic_btn_speak_now)
         .setOngoing(true)
@@ -314,7 +314,7 @@ private fun FloatingVoiceBubble(state: OrbState, onClick: () -> Unit) {
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Icon(Icons.Rounded.Mic, contentDescription = "Open Voice OS", tint = Color.White, modifier = Modifier.size(28.dp))
+        Icon(Icons.Rounded.Mic, contentDescription = "Open TrioAgent", tint = Color.White, modifier = Modifier.size(28.dp))
     }
 }
 
@@ -363,7 +363,7 @@ private fun AirPodsPopupCard(
                 Text(
                     text = if (isPayment) "PAYMENT GUARD"
                     else if (state == OrbState.THINKING) statusWord.uppercase()
-                    else "PHONE OS VOICE",
+                    else "TRIOAGENT",
                     color = Color(0xFF94A3B8),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -411,7 +411,7 @@ private fun AirPodsPopupCard(
 
         if (awaitingConfirmation) {
             Text(
-                "Open Voice OS chat to confirm this action.",
+                "Open TrioAgent chat to confirm this action.",
                 color = Color(0xFFB9B7CF),
                 fontSize = 13.sp,
                 lineHeight = 18.sp
