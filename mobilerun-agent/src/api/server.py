@@ -265,6 +265,44 @@ async def cancel_action() -> CommandResponse:
     return CommandResponse(spoken_text=reply.spoken_text, awaiting_confirmation=False)
 
 
+@app.post("/interrupt", response_model=CommandResponse, dependencies=[Depends(_verify_token)])
+async def interrupt_task() -> CommandResponse:
+    """Instantly stop the active task while keeping its checkpoint cached for 10 minutes."""
+    reply = await orchestrator.stop_current_task()
+    await broadcaster.emit("reply", {"spoken_text": reply.spoken_text, "awaiting_confirmation": False})
+    return CommandResponse(spoken_text=reply.spoken_text, awaiting_confirmation=False)
+
+
+@app.get("/queue", dependencies=[Depends(_verify_token)])
+async def get_queue() -> dict[str, Any]:
+    """Return live running status and queued multitasking commands."""
+    return orchestrator.get_live_status()
+
+
+@app.get("/screen", dependencies=[Depends(_verify_token)])
+async def get_live_screen(include_screenshot: bool = True) -> dict[str, Any]:
+    """Fetch a live PII-safe screenshot and UI tree from the connected Zero-ADB phone."""
+    conn = orchestrator.remote_operator.connection
+    if conn is None:
+        return {"ok": False, "error": "No remote phone connected over /ws/device."}
+    try:
+        screen = await conn.send_command(
+            {"type": "get_screen", "include_screenshot": include_screenshot},
+            timeout=10.0,
+        )
+        return {
+            "ok": True,
+            "package": str(screen.get("package") or ""),
+            "is_secure": bool(screen.get("is_secure", False)),
+            "screenshot_b64": screen.get("screenshot_b64"),
+            "ui_tree": orchestrator.remote_operator._sanitize_ui_tree(
+                screen.get("ui_tree") or [], mask=True
+            ),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
 @app.post("/events", dependencies=[Depends(_verify_token)])
 async def ingest_event(event: OSEvent) -> dict[str, Any]:
     """Ingest a background OS event over HTTP and return any generated ProactiveInsight."""
@@ -424,6 +462,66 @@ async def clear_memory() -> dict[str, Any]:
     """Clear short-term chat memory."""
     context_store.clear_chat_memory()
     return {"ok": True, "turns": []}
+
+
+@app.get("/tts")
+async def synthesize_gemini_tts(text: str, voice: str = "Kore", token: str | None = None):
+    """Synthesize natural Gemini neural voice (WAV 24kHz PCM) matching Gemini Live quality."""
+    expected = os.getenv("API_AUTH_TOKEN", "").strip()
+    if expected and token != expected:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token.")
+    clean = PIIGuard.redact(text).strip()[:400]
+    if not clean:
+        raise HTTPException(status_code=400, detail="Empty text.")
+
+    import io
+    import wave
+    from fastapi.responses import Response
+    from google import genai
+    from google.genai import types
+
+    api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if not api_key:
+        raise HTTPException(status_code=503, detail="GEMINI_API_KEY missing.")
+
+    try:
+        client = genai.Client(api_key=api_key)
+        resp = await client.aio.models.generate_content(
+            model="gemini-2.5-flash-preview-tts",
+            contents=clean,
+            config=types.GenerateContentConfig(
+                response_modalities=["AUDIO"],
+                speech_config=types.SpeechConfig(
+                    voice_config=types.VoiceConfig(
+                        prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
+                    )
+                ),
+            ),
+        )
+        pcm_bytes = b""
+        for cand in resp.candidates or []:
+            content = getattr(cand, "content", None)
+            if not content:
+                continue
+            for part in content.parts or []:
+                inline = getattr(part, "inline_data", None)
+                if inline and inline.data:
+                    pcm_bytes += inline.data
+        if not pcm_bytes:
+            raise HTTPException(status_code=503, detail="No audio generated.")
+
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(24000)
+            wf.writeframes(pcm_bytes)
+        return Response(content=buf.getvalue(), media_type="audio/wav")
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Gemini TTS failed: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc))
 
 
 @app.get("/stream/logs")

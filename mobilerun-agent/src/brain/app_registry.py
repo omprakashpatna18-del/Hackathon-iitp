@@ -39,6 +39,28 @@ KNOWN_CATEGORY_APPS: dict[str, list[tuple[str, str]]] = {
     ],
     "browser": [
         ("com.android.chrome", "Chrome"),
+        ("com.sec.android.app.sbrowser", "Samsung Internet"),
+    ],
+    "notes": [
+        ("com.samsung.android.app.notes", "Samsung Notes"),
+        ("com.google.android.keep", "Google Keep"),
+        ("com.microsoft.office.onenote", "OneNote"),
+        ("notion.id", "Notion"),
+    ],
+    "calendar": [
+        ("com.google.android.calendar", "Google Calendar"),
+        ("com.samsung.android.calendar", "Samsung Calendar"),
+    ],
+    "email": [
+        ("com.google.android.gm", "Gmail"),
+        ("com.microsoft.office.outlook", "Outlook"),
+    ],
+    "clock": [
+        ("com.sec.android.app.clockpackage", "Clock"),
+        ("com.google.android.deskclock", "Clock"),
+    ],
+    "settings": [
+        ("com.android.settings", "Settings"),
     ],
 }
 
@@ -79,4 +101,10 @@ class AppRegistry:
         for cat, apps in self.category_apps.items():
             app_str = ", ".join(f"{label} ({pkg})" for pkg, label in apps)
             lines.append(f"- {cat}: {app_str}")
+        if self.installed_packages:
+            known = {pkg for apps in self.category_apps.values() for pkg, _ in apps}
+            others = sorted(p for p in self.installed_packages if p not in known)[:40]
+            if others:
+                lines.append(f"- other_installed_packages: {', '.join(others)}")
+        lines.append("NOTE: Do NOT claim an app is missing unless you actually checked the Home screen / app drawer.")
         return "\n".join(lines)

@@ -2,6 +2,8 @@ package com.voiceos.app.data
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -10,8 +12,13 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Executors
 
 class VoiceController(
     private val context: Context,
@@ -23,6 +30,8 @@ class VoiceController(
     private val enableSpeech: Boolean = true
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val ttsExecutor = Executors.newSingleThreadExecutor()
+    private var mediaPlayer: MediaPlayer? = null
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -120,17 +129,87 @@ class VoiceController(
         }
     }
 
+    /** Play natural Gemini neural voice from backend GET /tts; falls back to local TTS on error. */
+    fun speakNatural(text: String, backendUrl: String, authToken: String = "", languageName: String = "Hinglish") {
+        if (!enableSpeech || text.isBlank()) return
+        if (backendUrl.isBlank()) {
+            speak(text, languageName)
+            return
+        }
+        ttsExecutor.execute {
+            var played = false
+            try {
+                val encoded = URLEncoder.encode(text.take(400), "UTF-8")
+                val tokenParam = if (authToken.isNotBlank()) "&token=${URLEncoder.encode(authToken, "UTF-8")}" else ""
+                val url = URL("${backendUrl.trimEnd('/')}/tts?text=$encoded$tokenParam")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 15000
+                    if (authToken.isNotBlank()) setRequestProperty("Authorization", "Bearer $authToken")
+                }
+                if (conn.responseCode == 200) {
+                    val tmp = File(context.cacheDir, "gemini_tts.wav")
+                    conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                    conn.disconnect()
+                    mainHandler.post {
+                        runCatching {
+                            stopSpeaking()
+                            mediaPlayer = MediaPlayer().apply {
+                                setAudioAttributes(
+                                    AudioAttributes.Builder()
+                                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                        .build()
+                                )
+                                setDataSource(tmp.absolutePath)
+                                setOnPreparedListener {
+                                    onSpeakingChanged(true)
+                                    it.start()
+                                }
+                                setOnCompletionListener {
+                                    onSpeakingChanged(false)
+                                    it.release()
+                                    if (mediaPlayer === it) mediaPlayer = null
+                                }
+                                setOnErrorListener { mp, _, _ ->
+                                    onSpeakingChanged(false)
+                                    mp.release()
+                                    if (mediaPlayer === mp) mediaPlayer = null
+                                    true
+                                }
+                                prepareAsync()
+                            }
+                        }.onFailure { speak(text, languageName) }
+                    }
+                    played = true
+                } else {
+                    conn.disconnect()
+                }
+            } catch (_: Exception) {
+                played = false
+            }
+            if (!played) speak(text, languageName)
+        }
+    }
+
     fun stopSpeaking() {
-        runCatching { tts?.stop() }
-        onSpeakingChanged(false)
+        mainHandler.post {
+            runCatching { mediaPlayer?.stop(); mediaPlayer?.release() }
+            mediaPlayer = null
+            runCatching { tts?.stop() }
+            onSpeakingChanged(false)
+        }
     }
 
     fun release() {
         mainHandler.post {
+            runCatching { mediaPlayer?.release() }
+            mediaPlayer = null
             runCatching { recognizer?.destroy() }
             runCatching { tts?.shutdown() }
             recognizer = null
             tts = null
         }
+        ttsExecutor.shutdownNow()
     }
 }

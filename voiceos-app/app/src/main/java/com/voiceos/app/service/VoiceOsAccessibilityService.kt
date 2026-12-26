@@ -197,14 +197,40 @@ class VoiceOsAccessibilityService : AccessibilityService() {
     }
 
     fun performInputText(text: String, nodeId: String?): Pair<Boolean, String?> {
-        val target = (if (!nodeId.isNullOrBlank()) nodeCache[nodeId] else null)
-            ?: rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        val rawNode = if (!nodeId.isNullOrBlank()) nodeCache[nodeId] else null
+        val target = findEditableNode(rawNode)
+            ?: findEditableNode(rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT))
+            ?: findEditableNode(rootInActiveWindow)
             ?: return false to "No editable input field found"
+
+        // Focus/click the real EditText first (needed by WhatsApp & Samsung Notes)
+        runCatching { target.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+        runCatching { target.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        val ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        return ok to if (ok) null else "ACTION_SET_TEXT failed"
+        if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            return true to null
+        }
+
+        // Reliable fallback: copy to clipboard and trigger ACTION_PASTE
+        return runCatching {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("voiceos", text))
+            val pasted = target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            pasted to if (pasted) null else "ACTION_SET_TEXT and ACTION_PASTE both failed"
+        }.getOrElse { false to (it.message ?: "Input fallback failed") }
+    }
+
+    private fun findEditableNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (node.isEditable) return node
+        for (i in 0 until node.childCount) {
+            val found = findEditableNode(node.getChild(i))
+            if (found != null) return found
+        }
+        return null
     }
 
     fun launchApp(pkg: String): Pair<Boolean, String?> = runCatching {

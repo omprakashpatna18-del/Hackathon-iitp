@@ -51,6 +51,10 @@ class DeviceAction(BaseModel):
     uri: str | None = None
     global_name: Literal["back", "home", "recents"] | None = None
     reason: str = Field(default="", description="Brief internal reason (never read verbatim).")
+    memo: str = Field(
+        default="",
+        description="Optional short fact to REMEMBER across app switches (e.g. restaurant name, order item, price, contact, date).",
+    )
     summary: str = Field(default="", description="Short factual result when action is complete/fail.")
 
 
@@ -231,6 +235,7 @@ class RemoteDeviceOperator:
         app_package: str | None = None,
         mask: bool = True,
         on_status: Callable[[str, str], Awaitable[None]] | None = None,
+        cancel_event: asyncio.Event | None = None,
     ) -> TaskExecutionResult:
         """Drive the phone over WebSocket using Gemini Vision + UI tree reasoning."""
         conn = self.connection
@@ -243,6 +248,7 @@ class RemoteDeviceOperator:
 
         checkpoint = self.cache.get(goal)
         completed_steps = list(checkpoint.completed_steps) if checkpoint else []
+        scratchpad: list[str] = []
         attempts = checkpoint.attempts if checkpoint else 0
 
         try:
@@ -250,14 +256,25 @@ class RemoteDeviceOperator:
             if checkpoint is None:
                 if deep_link:
                     await conn.send_command({"type": "open_uri", "uri": deep_link, "package": app_package})
-                    await asyncio.sleep(1.0)
+                    await asyncio.sleep(0.65)
                 elif app_package:
                     await conn.send_command({"type": "launch_app", "package": app_package})
-                    await asyncio.sleep(1.0)
+                    await asyncio.sleep(0.65)
 
             total_step_budget = max_steps * (max_continuations + 1)
+            need_vision = False  # Adaptive Vision: fast UI-tree first, auto-enable screenshot when needed
+            consecutive_inputs = 0
             for step_num in range(1, total_step_budget + 1):
-                screen = await conn.send_command({"type": "get_screen", "include_screenshot": True})
+                if cancel_event is not None and cancel_event.is_set():
+                    self.cache.save(goal, completed_steps=completed_steps, attempts=attempts + 1)
+                    logger.info("Remote goal cancelled at step %d; checkpoint cached.", step_num)
+                    return TaskExecutionResult(
+                        success=False,
+                        summary="Stopped. Progress is cached so you can ask me to continue anytime.",
+                        raw_output=f"CancelledAtStep({step_num})",
+                    )
+                use_shot = need_vision or (step_num % 4 == 0)
+                screen = await conn.send_command({"type": "get_screen", "include_screenshot": use_shot})
                 if screen.get("is_secure"):
                     # Android FLAG_SECURE screen (e.g. UPI PIN / bank password pad)
                     self.cache.save(goal, completed_steps=completed_steps, attempts=attempts + 1)
@@ -279,7 +296,15 @@ class RemoteDeviceOperator:
 
                 ui_tree = self._sanitize_ui_tree(screen.get("ui_tree") or [], mask=mask)
                 current_pkg = str(screen.get("package") or "")
-                screenshot_b64 = screen.get("screenshot_b64")
+                screenshot_b64 = screen.get("screenshot_b64") if use_shot else None
+
+                # If UI tree is sparse (e.g. WebView / Amazon / image-heavy app) and we skipped vision, fetch screenshot immediately.
+                if not use_shot and len(ui_tree) < 5:
+                    logger.info("Sparse UI tree (%d nodes) on %s; escalating to vision=on", len(ui_tree), current_pkg)
+                    screen = await conn.send_command({"type": "get_screen", "include_screenshot": True})
+                    ui_tree = self._sanitize_ui_tree(screen.get("ui_tree") or [], mask=mask)
+                    screenshot_b64 = screen.get("screenshot_b64")
+                    use_shot = True
 
                 action = await self._select_action(
                     goal=goal,
@@ -289,11 +314,19 @@ class RemoteDeviceOperator:
                     ui_tree=ui_tree,
                     screenshot_b64=screenshot_b64,
                     completed_steps=completed_steps,
+                    scratchpad=scratchpad,
                 )
+                if action.memo.strip():
+                    safe_memo = PIIGuard.redact(action.memo.strip())
+                    if safe_memo not in scratchpad:
+                        scratchpad.append(safe_memo)
+                        scratchpad = scratchpad[-10:]
+                    logger.info("Scratchpad saved: %s", safe_memo)
                 logger.info(
-                    "Remote step %d/%d -> %s (%s)",
+                    "Remote step %d/%d [vision=%s] -> %s (%s)",
                     step_num,
                     total_step_budget,
+                    "on" if use_shot else "off",
                     action.action,
                     PIIGuard.redact(action.reason),
                 )
@@ -328,16 +361,37 @@ class RemoteDeviceOperator:
                     )
 
                 if action.action == "wait":
-                    await asyncio.sleep(1.0)
+                    need_vision = True
+                    await asyncio.sleep(0.8)
                     continue
 
+                if cancel_event is not None and cancel_event.is_set():
+                    self.cache.save(goal, completed_steps=completed_steps, attempts=attempts + 1)
+                    return TaskExecutionResult(
+                        success=False,
+                        summary="Stopped. Progress is cached so you can resume anytime.",
+                        raw_output=f"CancelledBeforeAction({step_num})",
+                    )
                 cmd = self._action_to_command(action)
                 res = await conn.send_command(cmd)
-                step_label = action.action
-                if not res.get("ok", True):
-                    step_label = f"{action.action} (error: {res.get('error', 'unknown')})"
+                step_ok = bool(res.get("ok", True))
+                if action.action == "input_text":
+                    consecutive_inputs += 1
+                    if consecutive_inputs >= 3:
+                        self.cache.save(goal, completed_steps=completed_steps, attempts=attempts + 1)
+                        return TaskExecutionResult(
+                            success=False,
+                            summary="Could not type into this text field after 3 tries. Tap the text box or update the Voice OS app for clipboard paste typing.",
+                            raw_output=f"RepeatedInputText({consecutive_inputs})",
+                        )
+                else:
+                    consecutive_inputs = 0
+                note = f"{action.action} ({PIIGuard.redact(action.reason)[:40]})" if action.reason else action.action
+                step_label = note if step_ok else f"{note} [error: {res.get('error', 'unknown')}]"
                 completed_steps.append(step_label)
-                await asyncio.sleep(0.7)
+                # Escalate to vision on next step only if this action errored or scrolled
+                need_vision = (not step_ok) or (action.action == "swipe")
+                await asyncio.sleep(0.45)
 
             self.cache.save(goal, completed_steps=completed_steps, attempts=attempts + 1)
             return TaskExecutionResult(
@@ -408,16 +462,21 @@ class RemoteDeviceOperator:
         ui_tree: list[Any],
         screenshot_b64: str | None,
         completed_steps: list[str],
+        scratchpad: list[str] | None = None,
     ) -> DeviceAction:
         prompt = (
             "You are an autonomous Android UI agent controlling a phone over AccessibilityService.\n"
             f"Goal: {goal}\n"
             f"Step: {step_num}/{total_steps}\n"
             f"Current package: {current_package}\n"
+            f"Remembered facts (scratchpad across app switches): {scratchpad or []}\n"
             f"Steps already done: {completed_steps[-10:]}\n"
             f"UI tree (masked): {json.dumps(ui_tree)[:12000]}\n\n"
             "Return the single next atomic DeviceAction as JSON.\n"
             "- Prefer `node_id` + center `(x, y)` coordinates from bounds for `tap`.\n"
+            "- Whenever you see an important name, restaurant, item, price, or detail you may need in another app (like Notes/WhatsApp/Calendar), SAVE it in `memo` right away before leaving the screen!\n"
+            "- NEVER claim an app is missing or unavailable until you have actually gone to Home / app drawer, searched or swiped for it, and verified directly on screen.\n"
+            "- For Samsung Notes, try package `com.samsung.android.app.notes` if needed.\n"
             "- Return `complete` with a crisp factual `summary` as soon as the goal is satisfied.\n"
             "- Return `fail` if blocked or impossible."
         )

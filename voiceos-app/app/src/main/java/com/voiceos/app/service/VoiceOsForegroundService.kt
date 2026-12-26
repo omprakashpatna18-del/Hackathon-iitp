@@ -247,7 +247,7 @@ class VoiceOsForegroundService : Service() {
                             orbState = OrbState.IDLE
                         )
                     }
-                    voice.speak(spoken, prefs.language)
+                    voice.speakNatural(spoken, prefs.backendUrl, prefs.authToken, prefs.language)
                 }
                 "confirmation_required" -> {
                     val spoken = data["spoken_text"]?.jsonPrimitive?.content.orEmpty()
@@ -262,21 +262,21 @@ class VoiceOsForegroundService : Service() {
                         )
                     }
                     Session.vm?.showConfirmation(spoken, isPay)
-                    voice.speak(spoken, prefs.language)
+                    voice.speakNatural(spoken, prefs.backendUrl, prefs.authToken, prefs.language)
                 }
                 "proactive_insight" -> {
                     val insight = json.decodeFromString<InsightDto>(data.toString())
                     AppState.addOrUpdateInsight(insight)
                     if (insight.urgency == "critical" || insight.urgency == "actionable") {
                         AppState.update { it.copy(lastSpokenText = insight.spoken_brief) }
-                        voice.speak(insight.spoken_brief, prefs.language)
+                        voice.speakNatural(insight.spoken_brief, prefs.backendUrl, prefs.authToken, prefs.language)
                     }
                 }
                 "auto_action_executed" -> {
                     val summary = data["summary"]?.jsonPrimitive?.content.orEmpty()
                     if (summary.isNotBlank()) {
                         AppState.update { it.copy(lastSpokenText = summary) }
-                        voice.speak(summary, prefs.language)
+                        voice.speakNatural(summary, prefs.backendUrl, prefs.authToken, prefs.language)
                     }
                 }
                 "status_pulse" -> {
@@ -375,7 +375,7 @@ class VoiceOsForegroundService : Service() {
                     )
                 }
                 Session.vm?.showConfirmation(msg, true)
-                voice.speak(msg, prefs.language)
+                voice.speakNatural(msg, prefs.backendUrl, prefs.authToken, prefs.language)
                 true to null
             }
             else -> false to "Unsupported command: $type"

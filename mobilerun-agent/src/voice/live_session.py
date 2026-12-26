@@ -15,16 +15,17 @@ from src.voice.audio_io import AudioStreamIO
 logger = logging.getLogger(__name__)
 
 LIVE_SYSTEM_INSTRUCTION = (
-    "You are Phone OS for Voice, an ambient hands-free Android assistant. "
+    "You are Phone OS for Voice, a calm, natural hands-free Android assistant like Gemini Live. "
     "The user may speak in Hindi, Hinglish, regional dialects, or English. "
-    "Always reply concisely in 1 short spoken sentence in the user's same language. "
+    "Always reply concisely in 1-2 short spoken sentences in the user's same language. "
     "NEVER read raw logs, step numbers, or verbose UI text aloud. "
-    "When the user wants to do anything on their phone, call `execute_voice_command` with their request. "
+    "You can chat normally with the user even while a phone task is running in the background. "
+    "If the user asks what's happening or for an update, call `get_task_status` and answer naturally. "
+    "When the user wants to do something on their phone, call `execute_voice_command` with their request. "
     "When `awaiting_confirmation` is true, ask the confirmation question clearly and wait for the user "
     "to say confirm (`confirm_pending_action`) or cancel (`cancel_pending_action`)."
 )
 
-CHUNK_DURATION_S = 512 / 16000  # 32 ms
 SILENCE_TIMEOUT_S = 1.2         # End turn after 1.2s of silence following speech
 
 
@@ -43,6 +44,7 @@ class GeminiLiveVoiceSession:
             http_options={"api_version": "v1beta"},
         )
         self.notification_queue: asyncio.Queue[str] = asyncio.Queue()
+        self._tool_tasks: set[asyncio.Task[Any]] = set()
 
     async def notify_user(self, brief: str) -> None:
         """Queue a proactive 1-sentence notification brief to whisper to the user."""
@@ -73,6 +75,14 @@ class GeminiLiveVoiceSession:
                         name="cancel_pending_action",
                         description="Cancel the staged high-risk phone action.",
                     ),
+                    types.FunctionDeclaration(
+                        name="get_task_status",
+                        description="Get the live status and queue of tasks currently running in the background.",
+                    ),
+                    types.FunctionDeclaration(
+                        name="stop_current_task",
+                        description="Immediately stop the active task while keeping its progress cached for 10 minutes.",
+                    ),
                 ]
             )
         ]
@@ -95,8 +105,9 @@ class GeminiLiveVoiceSession:
                         try:
                             await asyncio.gather(send_mic, send_notifs, recv)
                         finally:
-                            for task in (send_mic, send_notifs, recv):
+                            for task in (send_mic, send_notifs, recv, *self._tool_tasks):
                                 task.cancel()
+                            self._tool_tasks.clear()
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:  # noqa: BLE001
@@ -113,7 +124,7 @@ class GeminiLiveVoiceSession:
             calibration_samples.append(rms)
 
         noise_floor = sum(calibration_samples) / max(len(calibration_samples), 1)
-        speech_threshold = max(noise_floor * 2.2, 120.0)
+        speech_threshold = min(max(noise_floor * 2.2, 120.0), 350.0)
         logger.info("Mic #%s calibrated (noise_floor=%.1f, threshold=%.1f)", audio.input_device, noise_floor, speech_threshold)
         if noise_floor == 0.0:
             logger.warning("Mic RMS is 0.0! Check that your Windows microphone is not muted.")
@@ -155,24 +166,33 @@ class GeminiLiveVoiceSession:
             )
 
     async def _receive_loop(self, session: Any, audio: AudioStreamIO) -> None:
-        async for response in session.receive():
-            server_content = getattr(response, "server_content", None)
-            if server_content:
-                if getattr(server_content, "interrupted", False):
-                    logger.info("[Interrupted by user]")
-                    audio.flush_output()
-                    continue
-                model_turn = getattr(server_content, "model_turn", None)
-                if model_turn:
-                    for part in model_turn.parts:
-                        if part.inline_data and part.inline_data.data:
-                            audio.enqueue_output(part.inline_data.data)
-                if getattr(server_content, "turn_complete", False):
-                    logger.info("[Ready - Listening...]")
+        while True:
+            async for response in session.receive():
+                server_content = getattr(response, "server_content", None)
+                if server_content:
+                    in_tx = getattr(server_content, "input_transcription", None)
+                    if in_tx and getattr(in_tx, "text", None):
+                        logger.info("[You]: %s", in_tx.text)
+                    out_tx = getattr(server_content, "output_transcription", None)
+                    if out_tx and getattr(out_tx, "text", None):
+                        logger.info("[Voice OS]: %s", out_tx.text)
+                    if getattr(server_content, "interrupted", False):
+                        logger.info("[Interrupted by user]")
+                        audio.flush_output()
+                        continue
+                    model_turn = getattr(server_content, "model_turn", None)
+                    if model_turn:
+                        for part in model_turn.parts:
+                            if part.inline_data and part.inline_data.data:
+                                audio.enqueue_output(part.inline_data.data)
+                    if getattr(server_content, "turn_complete", False):
+                        logger.info("[Ready - Listening...]")
 
-            tool_call = getattr(response, "tool_call", None)
-            if tool_call:
-                asyncio.create_task(self._handle_tool_calls(session, tool_call))
+                tool_call = getattr(response, "tool_call", None)
+                if tool_call:
+                    task = asyncio.create_task(self._handle_tool_calls(session, tool_call))
+                    self._tool_tasks.add(task)
+                    task.add_done_callback(self._tool_tasks.discard)
 
     async def _handle_tool_calls(self, session: Any, tool_call: Any) -> None:
         responses: list[types.FunctionResponse] = []
@@ -186,6 +206,18 @@ class GeminiLiveVoiceSession:
                     reply = await self.orchestrator.confirm_pending()
                 elif fn.name == "cancel_pending_action":
                     reply = self.orchestrator.cancel_pending()
+                elif fn.name == "stop_current_task":
+                    reply = await self.orchestrator.stop_current_task()
+                elif fn.name == "get_task_status":
+                    st = self.orchestrator.get_live_status()
+                    responses.append(
+                        types.FunctionResponse(
+                            id=fn.id,
+                            name=fn.name,
+                            response=st,
+                        )
+                    )
+                    continue
                 else:
                     continue
                 spoken_text = reply.spoken_text

@@ -39,10 +39,22 @@ class CompiledIntentPlan(BaseModel):
     user_language: str = Field(
         description="Exact detected language or dialect (e.g. Hinglish, Hindi, Bhojpuri, Tamil, Marathi, English)."
     )
-    skill_used: str = Field(
-        description="Chosen skill name from the skill registry (e.g. compare_products, multi_app_chain, smart_comms, ride_and_commute, device_and_media)."
+    mode: Literal["chat", "clarify", "action"] = Field(
+        default="action",
+        description=(
+            "chat for greetings, normal conversation, Q&A, summarizing, or drafting emails/messages/docs "
+            "without operating apps; clarify when a phone action is missing key info; "
+            "action only when you must operate the Android phone."
+        ),
     )
-    subtasks: list[SubTaskPlan] = Field(min_length=1, max_length=5)
+    direct_reply: str | None = Field(
+        default=None,
+        description="For mode='chat' or mode='clarify', the concise natural spoken reply in user_language.",
+    )
+    skill_used: str = Field(
+        description="Chosen skill name (general_chat for chat/clarify, or compare_products, multi_app_chain, smart_comms, ride_and_commute, device_and_media)."
+    )
+    subtasks: list[SubTaskPlan] = Field(default_factory=list, max_length=5)
 
 
 class IntentCompiler:
@@ -96,7 +108,11 @@ class IntentCompiler:
             f"{skills_prompt_block()}\n\n"
             "Rules:\n"
             "1. Detect `user_language` accurately.\n"
-            "2. Dynamically select the best `skill_used` based on intent.\n"
+            "2. Choose `mode` FIRST:\n"
+            "   - `mode='action'`: ANY time the user asks to operate the phone — open/find an app, swipe/scroll, tap, OR **type/write/add text into an app or the CURRENT open screen/editor/Notes** (e.g. 'is par likho', 'note me add karo', 'type Paratha Junction', 'Samsung Notes kholo', 'find app'). Populate `subtasks`! For typing on the current screen, set `app_package=None` so it does NOT restart or leave the open screen.\n"
+            "   - `mode='chat'`: ONLY for greetings ('hi', 'hello', 'kaise ho'), casual talk, general knowledge Q&A, jokes, or asking you to verbally compose/draft text in chat WITHOUT putting it into any app or screen. Put a concise reply in `direct_reply` and leave `subtasks=[]`.\n"
+            "   - `mode='clarify'`: User wants a phone action (send message/email, call, book ride, order) BUT a required detail is missing (who/what/where). Put a short 1-sentence question in `direct_reply` and leave `subtasks=[]`.\n"
+            "3. Dynamically select the best `skill_used` based on intent (`general_chat` for chat/clarify).\n"
             "   - ONLY use `compare_products` if the user asks to compare/find the best/cheapest price.\n"
             "   - If the user chose a specific app or did not ask to compare, go directly to that app.\n"
             "3. Write each subtask `goal` in clear, reliable English UI steps (e.g. 'Open Settings, tap Battery, "

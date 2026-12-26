@@ -58,9 +58,10 @@ async def run_cli_mode() -> None:
 
 
 def main() -> None:
-    load_dotenv()
+    load_dotenv(override=True)
+    # Remove any conflicting global GOOGLE_API_KEY so google-genai always uses .env's paid GEMINI_API_KEY.
     if os.getenv("GEMINI_API_KEY"):
-        os.environ["GOOGLE_API_KEY"] = os.environ["GEMINI_API_KEY"]
+        os.environ.pop("GOOGLE_API_KEY", None)
 
     parser = argparse.ArgumentParser(description="Mobilerun Voice OS")
     parser.add_argument(

@@ -2,6 +2,9 @@
 
 import asyncio
 import logging
+import re
+import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -14,6 +17,12 @@ from src.mobile.agent_runner import MobileAgentRunner, TaskExecutionResult
 from src.mobile.remote_operator import RemoteDeviceOperator
 
 logger = logging.getLogger(__name__)
+
+_STOP_RE = re.compile(r"\b(stop|cancel|abort|ruko|ruk jao|band karo|bas karo)\b", re.IGNORECASE)
+_CONFIRM_YES_RE = re.compile(r"^\s*(yes|yeah|yep|haan|ha|han|confirm|ok|okay|karo|kar do|proceed|sure|theek hai|thik hai|go ahead)\b", re.IGNORECASE)
+_CONFIRM_NO_RE = re.compile(r"^\s*(no|nope|nahi|nah|cancel|mat karo|stop|ruko|rehne do)\b", re.IGNORECASE)
+MAX_QUEUE_SIZE = 5
+DEDUP_WINDOW_S = 10.0
 
 
 @dataclass(slots=True)
@@ -47,11 +56,102 @@ class VoiceOSOrchestrator:
         self.on_status = on_status
         self.guardrails = GuardrailManager()
         self._device_lock = asyncio.Lock()
+        self._cancel_event = asyncio.Event()
+        self._task_queue: deque[str] = deque()
+        self._recent_queued: dict[str, float] = {}
+        self._worker_task: asyncio.Task[None] | None = None
+        self._active_task: asyncio.Task[OrchestratorReply] | None = None
+        self._active_utterance: str = ""
+        self._live_status: dict[str, object] = {
+            "running": False,
+            "word": "Idle",
+            "detail": "",
+            "awaiting_confirmation": False,
+        }
+
+    def get_live_status(self) -> dict[str, object]:
+        """Snapshot of current background task status & queue for Gemini Live & health checks."""
+        return {
+            **self._live_status,
+            "active_utterance": self._active_utterance,
+            "queue_length": len(self._task_queue),
+            "queued_tasks": list(self._task_queue),
+            "awaiting_confirmation": self.guardrails.has_pending,
+            "execution_mode": self.execution_mode,
+        }
+
+    async def stop_current_task(self) -> OrchestratorReply:
+        """Instantly signal cancel_event & abort the active task while keeping its cache."""
+        self._cancel_event.set()
+        active = self._active_task
+        stopped_utt = self._active_utterance
+        if active is not None and not active.done():
+            active.cancel()
+            try:
+                await active
+            except asyncio.CancelledError:
+                pass
+            await self._emit_status("Stopped", stopped_utt)
+            return OrchestratorReply(
+                spoken_text="Stopped. I cached the progress so you can ask me to continue it anytime.",
+                awaiting_confirmation=False,
+            )
+        self.guardrails.clear()
+        await self._emit_status("Idle", "")
+        return OrchestratorReply(spoken_text="Nothing is running right now.", awaiting_confirmation=False)
+
+    def enqueue_task(self, utterance: str) -> tuple[bool, int, str]:
+        """Queue a multitasking voice command (returns accepted, position, reason)."""
+        clean = PIIGuard.redact(utterance.strip())
+        if not clean:
+            return False, 0, "Empty command."
+        now = time.monotonic()
+        key = clean.lower()
+        if (now - self._recent_queued.get(key, 0.0)) < DEDUP_WINDOW_S:
+            return False, 0, "Already queued that task a moment ago."
+        if len(self._task_queue) >= MAX_QUEUE_SIZE:
+            return False, len(self._task_queue), "Task queue is full (max 5). Say stop or wait for one to finish."
+        self._recent_queued[key] = now
+        self._task_queue.append(clean)
+        pos = len(self._task_queue)
+        if self._worker_task is None or self._worker_task.done():
+            self._worker_task = asyncio.create_task(self._drain_queue())
+        return True, pos, f"Added to queue at position {pos}."
+
+    async def _drain_queue(self) -> None:
+        while self._task_queue:
+            next_utt = self._task_queue.popleft()
+            self._cancel_event.clear()
+            self._active_utterance = next_utt
+            task = asyncio.create_task(self._execute_utterance_core(next_utt))
+            self._active_task = task
+            try:
+                reply = await task
+                await self._emit_status(
+                    "Confirming" if reply.awaiting_confirmation else "Done",
+                    reply.spoken_text,
+                )
+            except asyncio.CancelledError:
+                await self._emit_status("Stopped", next_utt)
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("Queued task failed: %s", exc)
+                await self._emit_status("Failed", str(exc)[:80])
+            finally:
+                if self._active_task is task:
+                    self._active_task = None
+                    self._active_utterance = ""
 
     async def _emit_status(self, word: str, detail: str = "") -> None:
+        safe_detail = PIIGuard.redact(detail)
+        self._live_status = {
+            "running": word.lower() not in ("idle", "done", "paused", "stopped", "failed"),
+            "word": word,
+            "detail": safe_detail,
+            "awaiting_confirmation": self.guardrails.has_pending,
+        }
         if self.on_status is not None:
             try:
-                await self.on_status(word, PIIGuard.redact(detail))
+                await self.on_status(word, safe_detail)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -77,6 +177,7 @@ class VoiceOSOrchestrator:
                     deep_link=deep_link,
                     app_package=app_package,
                     on_status=self._emit_status,
+                    cancel_event=self._cancel_event,
                 )
             return await self.runner.execute_goal(
                 goal,
@@ -91,7 +192,49 @@ class VoiceOSOrchestrator:
         logger.info("Cached %d app category defaults", len(self.registry.category_defaults))
 
     async def handle_utterance(self, utterance: str) -> OrchestratorReply:
-        """Process a user voice command, route to the right skill, and run safe subtasks."""
+        """Process a voice command with instant stop interception and non-blocking multitasking queue."""
+        clean = utterance.strip()
+        if not clean:
+            return OrchestratorReply(spoken_text="Yes, I am listening.")
+
+        # 0. If a high-risk/payment confirmation is waiting, handle yes/no directly (never re-compile!)
+        if self.guardrails.has_pending and len(clean.split()) <= 6:
+            if _CONFIRM_YES_RE.search(clean):
+                return await self.confirm_pending()
+            if _CONFIRM_NO_RE.search(clean):
+                return self.cancel_pending()
+
+        # 1. Instant stop / cancel — caches stopped progress for 10 min
+        if _STOP_RE.search(clean) and len(clean.split()) <= 6:
+            return await self.stop_current_task()
+
+        # 2. If another task is already running, queue this one instead of blocking or colliding
+        if self._active_task is not None and not self._active_task.done():
+            ok, pos, msg = self.enqueue_task(clean)
+            if ok:
+                return OrchestratorReply(
+                    spoken_text=f"I'm still finishing '{self._active_utterance}'. Queued '{clean}' at position {pos}."
+                )
+            return OrchestratorReply(spoken_text=msg)
+
+        # 3. Run immediately with live cancel_event tracking
+        self._cancel_event.clear()
+        self._active_utterance = PIIGuard.redact(clean)
+        task = asyncio.create_task(self._execute_utterance_core(clean))
+        self._active_task = task
+        try:
+            return await task
+        except asyncio.CancelledError:
+            return OrchestratorReply(
+                spoken_text="Stopped. I cached the progress so you can ask me to continue it anytime."
+            )
+        finally:
+            if self._active_task is task:
+                self._active_task = None
+                self._active_utterance = ""
+
+    async def _execute_utterance_core(self, utterance: str) -> OrchestratorReply:
+        """Compile, route to skill, and execute safe subtasks."""
         if not self.registry.category_apps:
             await self.registry.refresh()
 
@@ -112,7 +255,29 @@ class VoiceOSOrchestrator:
             apps_context,
             conversation_history=conversation_history,
         )
-        logger.info("Compiled skill=%s lang=%s subtasks=%d", plan.skill_used, plan.user_language, len(plan.subtasks))
+        logger.info(
+            "Compiled mode=%s skill=%s lang=%s subtasks=%d",
+            plan.mode,
+            plan.skill_used,
+            plan.user_language,
+            len(plan.subtasks),
+        )
+        if plan.mode in ("chat", "clarify") or not plan.subtasks:
+            direct = PIIGuard.redact((plan.direct_reply or "").strip() or "Haan boliye, kaise madad kar sakta hoon?")
+            if self.context_store is not None:
+                self.context_store.save_chat_turn("assistant", direct)
+                self.context_store.record_audit(
+                    category=plan.mode,
+                    summary=safe_utterance,
+                    risk_level="low",
+                    outcome=direct,
+                )
+            await self._emit_status("Done" if plan.mode == "chat" else "Confirming", direct[:80])
+            return OrchestratorReply(
+                spoken_text=direct,
+                awaiting_confirmation=False,
+                skill_used=plan.skill_used or "general_chat",
+            )
         await self._emit_status("Planning", f"Skill: {plan.skill_used}")
         reply = await self._execute_subtasks(
             plan.subtasks,

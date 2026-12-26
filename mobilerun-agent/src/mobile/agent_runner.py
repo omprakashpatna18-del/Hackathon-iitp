@@ -54,7 +54,7 @@ class MobileAgentRunner:
         no_record: bool = True,
         timeout: float = 180.0,
     ) -> TaskExecutionResult:
-        """Run fast UI-tree first; auto-escalate to vision=on + cache continuation if needed."""
+        """Run with vision=on by default (reliable on WebViews) plus cache continuation if incomplete."""
         checkpoint = self.cache.get(goal)
         completed_steps = list(checkpoint.completed_steps) if checkpoint else []
         attempts = checkpoint.attempts if checkpoint else 0
