@@ -264,6 +264,9 @@ class RemoteDeviceOperator:
             total_step_budget = max_steps * (max_continuations + 1)
             need_vision = False  # Adaptive Vision: fast UI-tree first, auto-enable screenshot when needed
             consecutive_inputs = 0
+            last_action_sig = ""
+            last_screen_sig = ""
+            repeat_block_count = 0
             for step_num in range(1, total_step_budget + 1):
                 if cancel_event is not None and cancel_event.is_set():
                     self.cache.save(goal, completed_steps=completed_steps, attempts=attempts + 1)
@@ -297,6 +300,7 @@ class RemoteDeviceOperator:
                 ui_tree = self._sanitize_ui_tree(screen.get("ui_tree") or [], mask=mask)
                 current_pkg = str(screen.get("package") or "")
                 screenshot_b64 = screen.get("screenshot_b64") if use_shot else None
+                screen_sig = self._screen_signature(current_pkg, ui_tree)
 
                 # If UI tree is sparse (e.g. WebView / Amazon / image-heavy app) and we skipped vision, fetch screenshot immediately.
                 if not use_shot and len(ui_tree) < 5:
@@ -373,6 +377,27 @@ class RemoteDeviceOperator:
                         raw_output=f"CancelledBeforeAction({step_num})",
                     )
                 cmd = self._action_to_command(action)
+                action_sig = self._action_signature(action)
+
+                # Anti-Loop Guard: never repeat the exact same action on the exact same unchanged screen
+                if action_sig == last_action_sig and screen_sig == last_screen_sig:
+                    repeat_block_count += 1
+                    warning = f"BLOCKED REPEAT: '{action.action}' did NOT change the screen. Pick a DIFFERENT action or finish."
+                    if warning not in scratchpad:
+                        scratchpad.append(warning)
+                        scratchpad = scratchpad[-10:]
+                    need_vision = True
+                    logger.warning("Anti-loop blocked repeat #%d: %s", repeat_block_count, action_sig)
+                    if repeat_block_count >= 2:
+                        self.cache.save(goal, completed_steps=completed_steps, attempts=attempts + 1)
+                        return TaskExecutionResult(
+                            success=False,
+                            summary="Paused to avoid repeating the same step on an unchanged screen.",
+                            raw_output=f"AntiLoopStop({action_sig})",
+                        )
+                    continue
+                repeat_block_count = 0
+
                 res = await conn.send_command(cmd)
                 step_ok = bool(res.get("ok", True))
                 if action.action == "input_text":
@@ -386,8 +411,12 @@ class RemoteDeviceOperator:
                         )
                 else:
                     consecutive_inputs = 0
+
+                last_action_sig = action_sig
+                last_screen_sig = screen_sig
+                status_mark = "✓" if step_ok else f"✗ ({res.get('error', 'unknown')})"
                 note = f"{action.action} ({PIIGuard.redact(action.reason)[:40]})" if action.reason else action.action
-                step_label = note if step_ok else f"{note} [error: {res.get('error', 'unknown')}]"
+                step_label = f"{note} -> {status_mark}"
                 completed_steps.append(step_label)
                 # Escalate to vision on next step only if this action errored or scrolled
                 need_vision = (not step_ok) or (action.action == "swipe")
@@ -407,6 +436,29 @@ class RemoteDeviceOperator:
                 summary="Connection to the phone was interrupted; progress is cached.",
                 raw_output=str(exc),
             )
+
+    @staticmethod
+    def _screen_signature(pkg: str, ui_tree: list[Any]) -> str:
+        """Compact fingerprint of the current screen to detect unchanged-screen loops."""
+        parts = [pkg]
+        for node in ui_tree[:20]:
+            if isinstance(node, dict):
+                t = str(node.get("text") or node.get("desc") or "").strip()[:24]
+                if t:
+                    parts.append(t)
+        return "|".join(parts)
+
+    @staticmethod
+    def _action_signature(action: DeviceAction) -> str:
+        """Compact fingerprint of a chosen action to prevent repeating the same step."""
+        return "|".join([
+            action.action,
+            str(action.node_id or ""),
+            str(action.x if action.x is not None else ""),
+            str(action.y if action.y is not None else ""),
+            (action.text or "")[:24],
+            str(action.package or ""),
+        ])
 
     @staticmethod
     def _sanitize_ui_tree(nodes: list[Any], *, mask: bool) -> list[Any]:
@@ -474,6 +526,8 @@ class RemoteDeviceOperator:
             f"UI tree (masked): {json.dumps(ui_tree)[:12000]}\n\n"
             "Return the single next atomic DeviceAction as JSON.\n"
             "- Prefer `node_id` + center `(x, y)` coordinates from bounds for `tap`.\n"
+            "- STRICT FORWARD PROGRESS: Once a step shows `✓` in `Steps already done`, NEVER repeat it! Move strictly to the next unfinished step.\n"
+            "- If a `BLOCKED REPEAT` appears in scratchpad, you MUST choose a different node, scroll, press back, or finish (`complete`/`fail`).\n"
             "- Whenever you see an important name, restaurant, item, price, or detail you may need in another app (like Notes/WhatsApp/Calendar), SAVE it in `memo` right away before leaving the screen!\n"
             "- NEVER claim an app is missing or unavailable until you have actually gone to Home / app drawer, searched or swiped for it, and verified directly on screen.\n"
             "- For Samsung Notes, try package `com.samsung.android.app.notes` if needed.\n"
@@ -494,6 +548,7 @@ class RemoteDeviceOperator:
             response_mime_type="application/json",
             response_schema=DeviceAction,
             temperature=0.1,
+            max_output_tokens=400,
         )
         candidates = [self.model, *(m for m in self.FALLBACK_MODELS if m != self.model)]
         last_exc: Exception | None = None

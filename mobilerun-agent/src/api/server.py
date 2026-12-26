@@ -279,18 +279,25 @@ async def get_queue() -> dict[str, Any]:
     return orchestrator.get_live_status()
 
 
+_last_screen_cache: dict[str, Any] | None = None
+
+
 @app.get("/screen", dependencies=[Depends(_verify_token)])
 async def get_live_screen(include_screenshot: bool = True) -> dict[str, Any]:
     """Fetch a live PII-safe screenshot and UI tree from the connected Zero-ADB phone."""
+    global _last_screen_cache
     conn = orchestrator.remote_operator.connection
     if conn is None:
         return {"ok": False, "error": "No remote phone connected over /ws/device."}
+    # Avoid colliding with active task execution (Android rate-limits takeScreenshot() to ~1/s).
+    if orchestrator._device_lock.locked() and _last_screen_cache is not None:
+        return _last_screen_cache
     try:
         screen = await conn.send_command(
             {"type": "get_screen", "include_screenshot": include_screenshot},
             timeout=10.0,
         )
-        return {
+        payload = {
             "ok": True,
             "package": str(screen.get("package") or ""),
             "is_secure": bool(screen.get("is_secure", False)),
@@ -299,6 +306,9 @@ async def get_live_screen(include_screenshot: bool = True) -> dict[str, Any]:
                 screen.get("ui_tree") or [], mask=True
             ),
         }
+        if payload["screenshot_b64"]:
+            _last_screen_cache = payload
+        return payload
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}
 
